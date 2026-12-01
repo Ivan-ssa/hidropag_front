@@ -5,10 +5,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   PieChart, Download, Printer, AlertTriangle, CheckCircle2,
   DollarSign, TrendingUp, Building2, Eye, Pencil,
-  Loader2, FilterX, FileText, BarChart3, ShieldAlert, Layers
+  Loader2, FilterX, FileText, BarChart3, ShieldAlert, Layers, Calendar
 } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
+const MESES_ABREV = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
 const formatarMoeda = (valor) => {
   return new Intl.NumberFormat('pt-BR', {
@@ -24,12 +26,20 @@ const formatarMoedaCompacta = (valor) => {
   return formatarMoeda(num);
 };
 
+const formatarMesAno = (chaveYYYYMM) => {
+  if (!chaveYYYYMM || !chaveYYYYMM.includes('-')) return '-';
+  const [ano, mes] = chaveYYYYMM.split('-');
+  const idx = Number(mes) - 1;
+  return `${MESES_ABREV[idx] || mes}/${ano.slice(2)}`;
+};
+
 export default function Relatorio() {
   const navigate = useNavigate();
 
-  // Estados de dados reais da API (GETs)
+  // Estados de dados reais da API
   const [obrasReais, setObrasReais] = useState([]);
   const [notasReais, setNotasReais] = useState([]);
+  const [aprovacoesReais, setAprovacoesReais] = useState([]);
   const [filiais, setFiliais] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [erroApi, setErroApi] = useState(null);
@@ -38,8 +48,10 @@ export default function Relatorio() {
   const [filtroFilial, setFiltroFilial] = useState('todas');
   const [filtroObra, setFiltroObra] = useState('todas');
   const [filtroStatusSaude, setFiltroStatusSaude] = useState('todos');
+  const [criterioData, setCriterioData] = useState('vencimento'); // 'vencimento' | 'aprovacao'
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
+  const [modoVisaoMensal, setModoVisaoMensal] = useState('grafico'); // 'grafico' | 'tabela'
 
   useEffect(() => {
     carregarDadosDaApi();
@@ -52,25 +64,86 @@ export default function Relatorio() {
       const token = sessionStorage.getItem('tokenHidropag') || localStorage.getItem('tokenHidropag');
       const config = { headers: { Authorization: `Bearer ${token}` } };
 
-      const [resObras, resNotas, resFiliais] = await Promise.all([
+      const [resObras, resNotas, resFiliais, resAprovacoes] = await Promise.all([
         axios.get(`${API_URL}/obras`, config),
         axios.get(`${API_URL}/notas`, config),
         axios.get(`${API_URL}/filiais`, config),
+        axios.get(`${API_URL}/aprovacoes`, config).catch(() => ({ data: [] })),
       ]);
 
       const listaObras = Array.isArray(resObras.data) ? resObras.data : (resObras.data?.data || []);
       const listaNotas = Array.isArray(resNotas.data) ? resNotas.data : (resNotas.data?.data || resNotas.data?.notas || []);
       const listaFiliais = Array.isArray(resFiliais.data) ? resFiliais.data : (resFiliais.data?.data || []);
+      const listaAprovacoes = Array.isArray(resAprovacoes.data) ? resAprovacoes.data : (resAprovacoes.data?.data || []);
 
       setObrasReais(listaObras);
       setNotasReais(listaNotas);
       setFiliais(listaFiliais);
+      setAprovacoesReais(listaAprovacoes);
     } catch (error) {
       console.error('Erro ao carregar dados do BI:', error);
       setErroApi('Não foi possível sincronizar os dados com o servidor. Verifique sua conexão.');
     } finally {
       setCarregando(false);
     }
+  };
+
+  // Atalhos rápidos de período
+  const aplicarAtalhoPeriodo = (tipo) => {
+    const hoje = new Date();
+    const formatarISO = (d) => d.toISOString().slice(0, 10);
+
+    if (tipo === 'tudo') {
+      setDataInicio('');
+      setDataFim('');
+      return;
+    }
+    if (tipo === 'mes_atual') {
+      const ini = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
+      const fim = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0);
+      setDataInicio(formatarISO(ini));
+      setDataFim(formatarISO(fim));
+      return;
+    }
+    if (tipo === 'ultimos_6m') {
+      const ini = new Date(hoje.getFullYear(), hoje.getMonth() - 5, 1);
+      const fim = new Date(hoje.getFullYear(), hoje.getMonth() + 1, 0);
+      setDataInicio(formatarISO(ini));
+      setDataFim(formatarISO(fim));
+      return;
+    }
+    if (tipo === '2026' || tipo === '2025' || tipo === '2024') {
+      setDataInicio(`${tipo}-01-01`);
+      setDataFim(`${tipo}-12-31`);
+    }
+  };
+
+  // Mapa rápido: notaId -> data de aprovação (YYYY-MM-DD)
+  const mapaDataAprovacao = useMemo(() => {
+    const mapa = {};
+    aprovacoesReais.forEach((ap) => {
+      const notaId = String(ap.notaId || ap.nota?.id || '');
+      const dataDecisao = String(ap.decidido_em || '').slice(0, 10);
+      if (notaId && dataDecisao) {
+        if (!mapa[notaId] || dataDecisao > mapa[notaId]) {
+          mapa[notaId] = dataDecisao;
+        }
+      }
+    });
+    return mapa;
+  }, [aprovacoesReais]);
+
+  const obterDataReferencia = (nota) => {
+    const idNota = String(nota.id || '');
+    const dataAprov =
+      mapaDataAprovacao[idNota] ||
+      String(nota.aprovacoes?.[0]?.decidido_em || '').slice(0, 10);
+    const dataVenc = String(nota.data_vencimento || nota.data_emissao || nota.createdAt || '').slice(0, 10);
+
+    if (criterioData === 'aprovacao') {
+      return dataAprov || dataVenc;
+    }
+    return dataVenc;
   };
 
   // Obras disponíveis no select (encadeadas com a Filial selecionada)
@@ -84,7 +157,7 @@ export default function Relatorio() {
     });
   }, [obrasReais, filtroFilial]);
 
-  // --- MOTOR ANALÍTICO CONSOLIDADO COM FOCO EM OBRAS ---
+  // --- MOTOR ANALÍTICO CONSOLIDADO ---
   const dadosPainel = useMemo(() => {
     // 1. Filtra Obras base
     const obrasBase = obrasReais.filter((obra) => {
@@ -100,24 +173,23 @@ export default function Relatorio() {
 
     const idsObrasValidas = new Set(obrasBase.map((o) => String(o.id)));
 
-    // 2. Filtra Notas pelo escopo de obras e período
+    // 2. Filtra Notas pelo escopo de obras e período (usando data_vencimento ou decidido_em)
     const notasFiltradas = notasReais.filter((nota) => {
       const idObraNota = String(nota.obraId || nota.obra?.id || '');
       if (!idsObrasValidas.has(idObraNota)) return false;
 
       if (dataInicio || dataFim) {
-        const dataNota = (nota.data_emissao || nota.createdAt || '').slice(0, 10);
+        const dataNota = obterDataReferencia(nota);
         if (dataInicio && (!dataNota || dataNota < dataInicio)) return false;
         if (dataFim && (!dataNota || dataNota > dataFim)) return false;
       }
       return true;
     });
 
-    // Status 1 = Aprovada/Paga | Status 0 = Em Aprovação (secundário)
     const notasAprovadas = notasFiltradas.filter((n) => Number(n.status) === 1);
     const notasPendentes = notasFiltradas.filter((n) => Number(n.status) === 0);
 
-    // 3. Calcula métricas detalhadas por Obra
+    // 3. Métricas detalhadas por Obra
     const obrasCalculadas = obrasBase.map((obra) => {
       const notasDaObraAprovadas = notasAprovadas.filter(
         (n) => String(n.obraId || n.obra?.id) === String(obra.id)
@@ -136,8 +208,7 @@ export default function Relatorio() {
       const qtdPendentes = notasDaObraPendentes.length;
       const ticketMedioNota = qtdNotas > 0 ? gasto / qtdNotas : 0;
 
-      // Classificação de Saúde Orçamentária da Obra
-      let saude = 'saudavel'; // < 75%
+      let saude = 'saudavel';
       if (percentual >= 90 || saldo < 0) saude = 'critico';
       else if (percentual >= 75) saude = 'atencao';
 
@@ -159,15 +230,17 @@ export default function Relatorio() {
       };
     });
 
-    // Aplica filtro de Saúde Orçamentária se ativo
     const obrasFinais = obrasCalculadas
       .filter((o) => filtroStatusSaude === 'todos' || o.saude === filtroStatusSaude)
       .sort((a, b) => b.percentual - a.percentual);
 
-    // Recalcula KPIs globais com base nas obras finais exibidas
     const idsObrasFinais = new Set(obrasFinais.map((o) => String(o.id)));
-    const notasAprovadasFinais = notasAprovadas.filter((n) => idsObrasFinais.has(String(n.obraId || n.obra?.id || '')));
-    const notasPendentesFinais = notasPendentes.filter((n) => idsObrasFinais.has(String(n.obraId || n.obra?.id || '')));
+    const notasAprovadasFinais = notasAprovadas.filter((n) =>
+      idsObrasFinais.has(String(n.obraId || n.obra?.id || ''))
+    );
+    const notasPendentesFinais = notasPendentes.filter((n) =>
+      idsObrasFinais.has(String(n.obraId || n.obra?.id || ''))
+    );
 
     const totalPrevisto = obrasFinais.reduce((acc, o) => acc + o.valor_previsto, 0);
     const totalGasto = obrasFinais.reduce((acc, o) => acc + o.gasto, 0);
@@ -175,7 +248,65 @@ export default function Relatorio() {
     const saldoCaixa = totalPrevisto - totalGasto;
     const mediaExecutadaPorObra = obrasFinais.length > 0 ? totalGasto / obrasFinais.length : 0;
 
-    // 4. Ranking Top 5 Obras por Volume Orçamentário (Previsto vs Executado)
+    // 4. Gestão Mensal (agrupado por YYYY-MM)
+    const mapaMensal = {};
+    const registrarNoMes = (nota, tipo) => {
+      const dataRef = obterDataReferencia(nota);
+      if (!dataRef || dataRef.length < 7) return;
+      const chaveMes = dataRef.slice(0, 7);
+
+      if (!mapaMensal[chaveMes]) {
+        mapaMensal[chaveMes] = {
+          chaveMes,
+          label: formatarMesAno(chaveMes),
+          qtdAprovadas: 0,
+          valorAprovado: 0,
+          qtdPendentes: 0,
+          valorPendente: 0,
+        };
+      }
+
+      const valor = Number(nota.valor_total || 0);
+      if (tipo === 'aprovada') {
+        mapaMensal[chaveMes].qtdAprovadas += 1;
+        mapaMensal[chaveMes].valorAprovado += valor;
+      } else {
+        mapaMensal[chaveMes].qtdPendentes += 1;
+        mapaMensal[chaveMes].valorPendente += valor;
+      }
+    };
+
+    notasAprovadasFinais.forEach((n) => registrarNoMes(n, 'aprovada'));
+    notasPendentesFinais.forEach((n) => registrarNoMes(n, 'pendente'));
+
+    const evolucaoMensal = Object.values(mapaMensal)
+      .sort((a, b) => a.chaveMes.localeCompare(b.chaveMes))
+      .map((m) => ({
+        ...m,
+        ticketMedio: m.qtdAprovadas > 0 ? m.valorAprovado / m.qtdAprovadas : 0,
+      }));
+
+    const maiorValorMensal = evolucaoMensal.reduce(
+      (max, m) => Math.max(max, m.valorAprovado + m.valorPendente),
+      0
+    );
+    const mesesComAprovacao = evolucaoMensal.filter((m) => m.qtdAprovadas > 0);
+    const mediaMensalValor =
+      mesesComAprovacao.length > 0
+        ? mesesComAprovacao.reduce((acc, m) => acc + m.valorAprovado, 0) / mesesComAprovacao.length
+        : 0;
+    const mediaMensalQtd =
+      mesesComAprovacao.length > 0
+        ? Math.round(
+            mesesComAprovacao.reduce((acc, m) => acc + m.qtdAprovadas, 0) / mesesComAprovacao.length
+          )
+        : 0;
+    const mesPico = mesesComAprovacao.reduce(
+      (pico, m) => (!pico || m.valorAprovado > pico.valorAprovado ? m : pico),
+      null
+    );
+
+    // 5. Ranking Top 5 Obras por Volume Orçamentário
     const topObrasVolume = [...obrasFinais]
       .sort((a, b) => b.valor_previsto - a.valor_previsto)
       .slice(0, 5);
@@ -184,7 +315,7 @@ export default function Relatorio() {
       0
     );
 
-    // 5. Ranking Top 5 Fornecedores
+    // 6. Ranking Top 5 Fornecedores
     const mapaFornecedores = {};
     notasAprovadasFinais.forEach((nota) => {
       const nomeForn =
@@ -211,7 +342,6 @@ export default function Relatorio() {
       cor: cores[idx % cores.length],
     }));
 
-    // Contadores de saúde para semáforo executivo
     const resumoSaude = {
       criticas: obrasCalculadas.filter((o) => o.saude === 'critico').length,
       atencao: obrasCalculadas.filter((o) => o.saude === 'atencao').length,
@@ -231,13 +361,29 @@ export default function Relatorio() {
       maiorOrcamentoTop,
       fornecedoresTop,
       resumoSaude,
+      evolucaoMensal,
+      maiorValorMensal,
+      mediaMensalValor,
+      mediaMensalQtd,
+      mesPico,
     };
-  }, [obrasReais, notasReais, filtroFilial, filtroObra, filtroStatusSaude, dataInicio, dataFim]);
+  }, [
+    obrasReais,
+    notasReais,
+    mapaDataAprovacao,
+    filtroFilial,
+    filtroObra,
+    filtroStatusSaude,
+    criterioData,
+    dataInicio,
+    dataFim,
+  ]);
 
   const limparFiltros = () => {
     setFiltroFilial('todas');
     setFiltroObra('todas');
     setFiltroStatusSaude('todos');
+    setCriterioData('vencimento');
     setDataInicio('');
     setDataFim('');
   };
@@ -246,31 +392,39 @@ export default function Relatorio() {
     filtroFilial !== 'todas' ||
     filtroObra !== 'todas' ||
     filtroStatusSaude !== 'todos' ||
+    criterioData !== 'vencimento' ||
     dataInicio !== '' ||
     dataFim !== '';
 
-  // Resumo dos filtros para o cabeçalho oficial da folha A4
   const resumoFiltrosImpressao = useMemo(() => {
-    const nomeFilial = filtroFilial === 'todas'
-      ? 'Todas as Filiais'
-      : filiais.find((f) => String(f.id) === String(filtroFilial))?.nome || 'Filial Selecionada';
+    const nomeFilial =
+      filtroFilial === 'todas'
+        ? 'Todas as Filiais'
+        : filiais.find((f) => String(f.id) === String(filtroFilial))?.nome || 'Filial Selecionada';
 
-    const nomeObra = filtroObra === 'todas'
-      ? 'Todas as Obras'
-      : obrasReais.find((o) => String(o.id) === String(filtroObra))?.nome_obra || 'Obra Selecionada';
+    const nomeObra =
+      filtroObra === 'todas'
+        ? 'Todas as Obras'
+        : obrasReais.find((o) => String(o.id) === String(filtroObra))?.nome_obra || 'Obra Selecionada';
 
-    const periodo = dataInicio || dataFim
-      ? `${dataInicio ? dataInicio.split('-').reverse().join('/') : 'Início'} até ${dataFim ? dataFim.split('-').reverse().join('/') : 'Hoje'}`
-      : 'Período Completo';
+    const periodo =
+      dataInicio || dataFim
+        ? `${dataInicio ? dataInicio.split('-').reverse().join('/') : 'Início'} até ${
+            dataFim ? dataFim.split('-').reverse().join('/') : 'Hoje'
+          }`
+        : 'Período Completo';
 
-    return { nomeFilial, nomeObra, periodo };
-  }, [filtroFilial, filtroObra, dataInicio, dataFim, filiais, obrasReais]);
+    const baseData = criterioData === 'aprovacao' ? 'Data de Aprovação' : 'Data de Vencimento';
 
-  const percentualGeralConsumo = dadosPainel.totalPrevisto > 0
-    ? Math.round((dadosPainel.totalGasto / dadosPainel.totalPrevisto) * 100)
-    : 0;
+    return { nomeFilial, nomeObra, periodo, baseData };
+  }, [filtroFilial, filtroObra, dataInicio, dataFim, criterioData, filiais, obrasReais]);
 
-  // --- EXPORTAÇÃO PARA EXCEL (CSV FOCADO EM OBRAS) ---
+  const percentualGeralConsumo =
+    dadosPainel.totalPrevisto > 0
+      ? Math.round((dadosPainel.totalGasto / dadosPainel.totalPrevisto) * 100)
+      : 0;
+
+  // --- EXPORTAÇÃO CSV POR OBRA ---
   const exportarExcel = () => {
     const cabecalho = [
       'Obra',
@@ -306,10 +460,7 @@ export default function Relatorio() {
       `${o.percentual}%`,
     ]);
 
-    const csvConteudo =
-      '\uFEFF' +
-      [cabecalho.join(';'), ...linhas.map((l) => l.join(';'))].join('\n');
-
+    const csvConteudo = '\uFEFF' + [cabecalho.join(';'), ...linhas.map((l) => l.join(';'))].join('\n');
     const blob = new Blob([csvConteudo], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -320,7 +471,126 @@ export default function Relatorio() {
     document.body.removeChild(link);
   };
 
-  // --- GRÁFICO COMPARATIVO: TOP 5 OBRAS POR VOLUME ORÇAMENTÁRIO (PREVISTO VS EXECUTADO) ---
+  // --- EXPORTAÇÃO CSV MENSAL ---
+  const exportarExcelMensal = () => {
+    const cabecalho = [
+      'Mes/Ano',
+      'Qtd Notas Aprovadas',
+      'Valor Aprovado (R$)',
+      'Qtd Notas Pendentes',
+      'Valor Pendente (R$)',
+      'Ticket Medio Aprovado (R$)',
+    ];
+
+    const linhas = dadosPainel.evolucaoMensal.map((m) => [
+      `"${m.label}"`,
+      m.qtdAprovadas,
+      m.valorAprovado.toFixed(2).replace('.', ','),
+      m.qtdPendentes,
+      m.valorPendente.toFixed(2).replace('.', ','),
+      m.ticketMedio.toFixed(2).replace('.', ','),
+    ]);
+
+    const csvConteudo = '\uFEFF' + [cabecalho.join(';'), ...linhas.map((l) => l.join(';'))].join('\n');
+    const blob = new Blob([csvConteudo], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `Gestao_Mensal_Notas_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // --- GRÁFICO DE BARRAS: GESTÃO MENSAL ---
+  const renderizarGraficoMensal = () => {
+    const lista = dadosPainel.evolucaoMensal;
+    if (!lista || lista.length === 0) {
+      return (
+        <div className="flex items-center justify-center h-44 text-xs text-slate-400">
+          Nenhuma movimentação mensal encontrada no período selecionado.
+        </div>
+      );
+    }
+
+    // No gráfico exibe até os últimos 18 meses para manter boa leitura (na tabela aparecem todos)
+    const mesesExibidos = lista.slice(-18);
+
+    return (
+      <div className="w-full overflow-x-auto pb-2">
+        <div className="min-w-[520px] flex items-end gap-2.5 h-56 pt-8 px-1 border-b border-slate-100">
+          {mesesExibidos.map((m) => {
+            const alturaAprovado =
+              dadosPainel.maiorValorMensal > 0
+                ? Math.max(Math.round((m.valorAprovado / dadosPainel.maiorValorMensal) * 100), m.valorAprovado > 0 ? 4 : 0)
+                : 0;
+            const alturaPendente =
+              dadosPainel.maiorValorMensal > 0
+                ? Math.max(Math.round((m.valorPendente / dadosPainel.maiorValorMensal) * 100), m.valorPendente > 0 ? 3 : 0)
+                : 0;
+
+            return (
+              <div
+                key={m.chaveMes}
+                className="flex-1 min-w-[38px] flex flex-col items-center h-full justify-end group"
+              >
+                {/* Valor compacto e quantidade acima da barra */}
+                <div className="text-center mb-1 leading-tight">
+                  <span className="block text-[9.5px] font-bold text-hidrotec-3 whitespace-nowrap">
+                    {formatarMoedaCompacta(m.valorAprovado)}
+                  </span>
+                  <span className="block text-[8.5px] font-semibold text-slate-400">
+                    {m.qtdAprovadas} {m.qtdAprovadas === 1 ? 'NF' : 'NFs'}
+                  </span>
+                </div>
+
+                {/* Coluna empilhada (Pendente em cima + Aprovado embaixo) */}
+                <div
+                  className="w-full max-w-[34px] flex flex-col justify-end h-36 bg-slate-50 rounded-t-md overflow-hidden relative"
+                  title={`${m.label} • Aprovado: ${formatarMoeda(m.valorAprovado)} (${m.qtdAprovadas} NFs)${
+                    m.qtdPendentes > 0 ? ` | Pendente: ${formatarMoeda(m.valorPendente)} (${m.qtdPendentes} NFs)` : ''
+                  }`}
+                >
+                  {alturaPendente > 0 && (
+                    <div
+                      className="w-full bg-amber-400 transition-all duration-500"
+                      style={{ height: `${Math.min(alturaPendente, 100 - alturaAprovado)}%` }}
+                    />
+                  )}
+                  {alturaAprovado > 0 && (
+                    <div
+                      className="w-full bg-hidrotec-1 group-hover:bg-hidrotec-2 transition-all duration-500"
+                      style={{ height: `${Math.min(alturaAprovado, 100)}%` }}
+                    />
+                  )}
+                </div>
+
+                <span className="mt-1.5 text-[10px] font-semibold text-slate-500 whitespace-nowrap">
+                  {m.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 text-[10px] text-slate-400">
+          <div className="flex items-center gap-4">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-hidrotec-1 inline-block" /> Valor Aprovado (Pago)
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-xs bg-amber-400 inline-block" /> Em Aprovação (Pendente)
+            </span>
+          </div>
+          {lista.length > 18 && (
+            <span>Exibindo os últimos 18 meses no gráfico (veja todos na aba Tabela)</span>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // --- GRÁFICO COMPARATIVO: TOP 5 OBRAS ---
   const renderizarComparativoObras = () => {
     const lista = dadosPainel.topObrasVolume;
     if (!lista || lista.length === 0) {
@@ -334,12 +604,14 @@ export default function Relatorio() {
     return (
       <div className="space-y-3 print:space-y-2 pt-1">
         {lista.map((obra) => {
-          const pctBarraPrevisto = dadosPainel.maiorOrcamentoTop > 0
-            ? Math.max(Math.round((obra.valor_previsto / dadosPainel.maiorOrcamentoTop) * 100), 4)
-            : 0;
-          const pctBarraGasto = dadosPainel.maiorOrcamentoTop > 0
-            ? Math.min(Math.round((obra.gasto / dadosPainel.maiorOrcamentoTop) * 100), 100)
-            : 0;
+          const pctBarraPrevisto =
+            dadosPainel.maiorOrcamentoTop > 0
+              ? Math.max(Math.round((obra.valor_previsto / dadosPainel.maiorOrcamentoTop) * 100), 4)
+              : 0;
+          const pctBarraGasto =
+            dadosPainel.maiorOrcamentoTop > 0
+              ? Math.min(Math.round((obra.gasto / dadosPainel.maiorOrcamentoTop) * 100), 100)
+              : 0;
 
           return (
             <div key={obra.id} className="space-y-1">
@@ -348,11 +620,11 @@ export default function Relatorio() {
                   {obra.nomeExibicao}
                 </span>
                 <span className="text-[11px] print:text-[9px] text-slate-500 shrink-0 whitespace-nowrap">
-                  <strong className="text-hidrotec-1">{formatarMoedaCompacta(obra.gasto)}</strong> / {formatarMoedaCompacta(obra.valor_previsto)}
+                  <strong className="text-hidrotec-1">{formatarMoedaCompacta(obra.gasto)}</strong> /{' '}
+                  {formatarMoedaCompacta(obra.valor_previsto)}
                 </span>
               </div>
 
-              {/* Barra dupla sobreposta: Orçamento (fundo azul claro) vs Executado (sólido) */}
               <div className="w-full bg-slate-100 rounded-md h-3.5 print:h-2.5 relative overflow-hidden">
                 <div
                   className="h-full bg-blue-100 rounded-md transition-all duration-700"
@@ -437,14 +709,8 @@ export default function Relatorio() {
               className="flex items-center justify-between gap-3 text-xs print:text-[10px] border-b border-slate-50 pb-1.5 last:border-b-0 last:pb-0 min-w-0"
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: item.cor }}
-                />
-                <span
-                  className="font-semibold text-hidrotec-3 truncate block"
-                  title={item.nome}
-                >
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.cor }} />
+                <span className="font-semibold text-hidrotec-3 truncate block" title={item.nome}>
                   {item.nome}
                 </span>
               </div>
@@ -530,7 +796,7 @@ export default function Relatorio() {
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-[10px] text-slate-600">
             <span><strong>Filial:</strong> {resumoFiltrosImpressao.nomeFilial}</span>
             <span><strong>Obra:</strong> {resumoFiltrosImpressao.nomeObra}</span>
-            <span><strong>Período:</strong> {resumoFiltrosImpressao.periodo}</span>
+            <span><strong>Período:</strong> {resumoFiltrosImpressao.periodo} ({resumoFiltrosImpressao.baseData})</span>
           </div>
         </div>
         <div className="text-right text-[10px] text-slate-500 shrink-0">
@@ -591,7 +857,7 @@ export default function Relatorio() {
         )}
       </header>
 
-      {/* ALERTA DE ERRO DE API (SE HOUVER) */}
+      {/* ALERTA DE ERRO DE API */}
       {erroApi && (
         <div className="mb-5 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center justify-between print:hidden">
           <span className="font-medium">{erroApi}</span>
@@ -605,12 +871,51 @@ export default function Relatorio() {
         </div>
       )}
 
-      {/* BARRA DE FILTROS GLOBAIS */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 mb-6 shadow-sm print:hidden">
+      {/* BARRA DE FILTROS GLOBAIS + ATALHOS DE PERÍODO */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 mb-6 shadow-sm print:hidden space-y-3">
+        {/* Linha de atalhos rápidos de período */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold text-hidrotec-4 uppercase tracking-wider mr-1 flex items-center gap-1">
+              <Calendar size={12} className="text-hidrotec-1" /> Período rápido:
+            </span>
+            {[
+              { id: 'tudo', label: 'Tudo' },
+              { id: 'mes_atual', label: 'Mês Atual' },
+              { id: 'ultimos_6m', label: 'Últimos 6 meses' },
+              { id: '2026', label: '2026' },
+              { id: '2025', label: '2025' },
+              { id: '2024', label: '2024' },
+            ].map((atalho) => (
+              <button
+                key={atalho.id}
+                type="button"
+                onClick={() => aplicarAtalhoPeriodo(atalho.id)}
+                className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 text-hidrotec-3 hover:bg-blue-50 hover:border-hidrotec-2 hover:text-hidrotec-1 transition-colors cursor-pointer"
+              >
+                {atalho.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="text-slate-400 font-semibold">Base de data:</span>
+            <select
+              value={criterioData}
+              onChange={(e) => setCriterioData(e.target.value)}
+              className="px-2.5 py-1 text-[11px] font-semibold border border-slate-200 rounded-lg bg-white text-hidrotec-3 focus:outline-none focus:border-hidrotec-2"
+            >
+              <option value="vencimento">Vencimento da NF</option>
+              <option value="aprovacao">Data da Aprovação</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Inputs de filtro */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div>
             <label className="block text-[10px] font-bold text-hidrotec-4 uppercase tracking-wider mb-1">
-              Data Inicial (Notas)
+              Data Inicial
             </label>
             <input
               type="date"
@@ -622,7 +927,7 @@ export default function Relatorio() {
 
           <div>
             <label className="block text-[10px] font-bold text-hidrotec-4 uppercase tracking-wider mb-1">
-              Data Final (Notas)
+              Data Final
             </label>
             <input
               type="date"
@@ -709,7 +1014,7 @@ export default function Relatorio() {
         </div>
       ) : (
         <div className="space-y-6 print:space-y-4">
-          {/* 4 CARDS DE KPIs COM FOCO NA CARTEIRA DE OBRAS */}
+          {/* 4 CARDS DE KPIs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 print:grid-cols-4 gap-5 print:gap-3 print:break-inside-avoid">
             <div className="bg-white border border-slate-200 rounded-2xl print:rounded-xl p-5 print:p-3 shadow-sm print:shadow-none">
               <div className="flex items-center justify-between mb-2 print:mb-1">
@@ -764,23 +1069,124 @@ export default function Relatorio() {
 
             <div className="bg-white border border-slate-200 rounded-2xl print:rounded-xl p-5 print:p-3 shadow-sm print:shadow-none">
               <div className="flex items-center justify-between mb-2 print:mb-1">
-                <span className="text-xs print:text-[9px] font-bold text-hidrotec-4 uppercase">Média por Obra</span>
+                <span className="text-xs print:text-[9px] font-bold text-hidrotec-4 uppercase">Média Mensal Aprovada</span>
                 <div className="w-8 h-8 print:w-6 print:h-6 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
                   <Layers size={15} />
                 </div>
               </div>
               <p className="text-2xl print:text-base font-display font-bold text-hidrotec-3">
-                {formatarMoeda(dadosPainel.mediaExecutadaPorObra)}
+                {formatarMoeda(dadosPainel.mediaMensalValor)}
               </p>
               <p className="text-[11px] print:text-[9px] text-slate-400 mt-1">
-                Desembolso médio por empreendimento
+                ~{dadosPainel.mediaMensalQtd} notas aprovadas/mês
               </p>
+            </div>
+          </div>
+
+          {/* NOVO BLOCO: GESTÃO MENSAL (QUANTIDADE E VALORES POR MÊS) */}
+          <div className="w-full min-w-0 bg-white border border-slate-200 rounded-2xl print:rounded-xl p-6 print:p-4 shadow-sm print:shadow-none print:break-inside-avoid">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 print:mb-2">
+              <div>
+                <h3 className="text-base print:text-xs font-display font-bold text-hidrotec-3 flex items-center gap-2">
+                  <Calendar size={16} className="text-hidrotec-1" />
+                  Gestão Mensal de Notas e Valores
+                </h3>
+                <p className="text-[11px] print:text-[9px] text-slate-400">
+                  Evolução mensal de notas aprovadas, valores pagos e pendências ({resumoFiltrosImpressao.baseData})
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 print:hidden">
+                {dadosPainel.mesPico && (
+                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-hidrotec-1 text-[11px] font-semibold">
+                    Pico: <strong>{dadosPainel.mesPico.label}</strong> ({formatarMoedaCompacta(dadosPainel.mesPico.valorAprovado)})
+                  </span>
+                )}
+
+                <div className="inline-flex rounded-xl border border-slate-200 p-0.5 bg-slate-50 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setModoVisaoMensal('grafico')}
+                    className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      modoVisaoMensal === 'grafico' ? 'bg-white text-hidrotec-1 shadow-xs' : 'text-slate-500 hover:text-hidrotec-3'
+                    }`}
+                  >
+                    Gráfico
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoVisaoMensal('tabela')}
+                    className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                      modoVisaoMensal === 'tabela' ? 'bg-white text-hidrotec-1 shadow-xs' : 'text-slate-500 hover:text-hidrotec-3'
+                    }`}
+                  >
+                    Tabela ({dadosPainel.evolucaoMensal.length})
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={exportarExcelMensal}
+                  className="px-3 py-1.5 text-xs font-bold rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-hidrotec-3 flex items-center gap-1.5 cursor-pointer"
+                  title="Exportar resumo mensal em CSV"
+                >
+                  <Download size={14} className="text-emerald-600" />
+                  CSV Mensal
+                </button>
+              </div>
+            </div>
+
+            {/* Na tela alterna entre Gráfico e Tabela; na impressão A4 exibe a tabela compacta */}
+            <div className={modoVisaoMensal === 'grafico' ? 'block print:hidden' : 'hidden'}>
+              {renderizarGraficoMensal()}
+            </div>
+
+            <div className={modoVisaoMensal === 'tabela' ? 'block' : 'hidden print:block'}>
+              {dadosPainel.evolucaoMensal.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-6">
+                  Sem dados mensais para o período selecionado.
+                </p>
+              ) : (
+                <div className="overflow-x-auto max-h-80 print:max-h-none overflow-y-auto border border-slate-100 rounded-xl">
+                  <table className="w-full text-left border-collapse">
+                    <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[10px] print:text-[8.5px] uppercase tracking-wider text-hidrotec-4">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold">Mês / Ano</th>
+                        <th className="px-4 py-2.5 font-semibold text-center">Notas Aprovadas</th>
+                        <th className="px-4 py-2.5 font-semibold text-right">Valor Aprovado</th>
+                        <th className="px-4 py-2.5 font-semibold text-center">Pendentes</th>
+                        <th className="px-4 py-2.5 font-semibold text-right">Valor Pendente</th>
+                        <th className="px-4 py-2.5 font-semibold text-right">Ticket Médio</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs print:text-[9.5px]">
+                      {[...dadosPainel.evolucaoMensal].reverse().map((m) => (
+                        <tr key={m.chaveMes} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-2 font-bold text-hidrotec-3">{m.label}</td>
+                          <td className="px-4 py-2 text-center font-semibold text-slate-700">{m.qtdAprovadas}</td>
+                          <td className="px-4 py-2 text-right font-bold text-hidrotec-1 whitespace-nowrap">
+                            {formatarMoeda(m.valorAprovado)}
+                          </td>
+                          <td className="px-4 py-2 text-center text-amber-600 font-semibold">
+                            {m.qtdPendentes > 0 ? m.qtdPendentes : '-'}
+                          </td>
+                          <td className="px-4 py-2 text-right text-amber-600 font-medium whitespace-nowrap">
+                            {m.valorPendente > 0 ? formatarMoeda(m.valorPendente) : '-'}
+                          </td>
+                          <td className="px-4 py-2 text-right text-slate-500 whitespace-nowrap">
+                            {formatarMoeda(m.ticketMedio)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
 
           {/* GRID VISUAL: PESO ORÇAMENTÁRIO POR OBRA + TOP 5 FORNECEDORES */}
           <div className="grid grid-cols-1 lg:grid-cols-2 print:grid-cols-2 gap-6 print:gap-3 print:break-inside-avoid">
-            {/* COMPARATIVO PREVISTO VS EXECUTADO DAS PRINCIPAIS OBRAS */}
             <div className="w-full min-w-0 bg-white border border-slate-200 rounded-2xl print:rounded-xl p-6 print:p-4 shadow-sm print:shadow-none">
               <div className="mb-3">
                 <h3 className="text-base print:text-xs font-display font-bold text-hidrotec-3 flex items-center gap-2">
@@ -794,7 +1200,6 @@ export default function Relatorio() {
               {renderizarComparativoObras()}
             </div>
 
-            {/* CONCENTRAÇÃO POR FORNECEDOR */}
             <div className="w-full min-w-0 bg-white border border-slate-200 rounded-2xl print:rounded-xl p-6 print:p-4 shadow-sm print:shadow-none">
               <div className="mb-2">
                 <h3 className="text-base print:text-xs font-display font-bold text-hidrotec-3">
@@ -856,18 +1261,19 @@ export default function Relatorio() {
                             {obra.nomeExibicao}
                           </span>
                           <span className="text-[11px] print:text-[9px] text-slate-400 hidden sm:inline truncate">
-                            • {obra.nomeFilial} {obra.nomeCliente ? `(${obra.nomeCliente})` : ''}
+                            - {obra.nomeFilial} {obra.nomeCliente ? `(${obra.nomeCliente})` : ''}
                           </span>
                         </div>
-                        <div className="shrink-0">
-                          {renderBadgeSaude(obra.saude, obra.percentual)}
-                        </div>
+                        <div className="shrink-0">{renderBadgeSaude(obra.saude, obra.percentual)}</div>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs print:text-[10px] mb-1.5 print:mb-1">
                         <span className="text-slate-500 font-medium">
-                          Executado: <strong className="text-hidrotec-3">{formatarMoeda(obra.gasto)}</strong> de {formatarMoeda(obra.valor_previsto)}
-                          <span className="text-slate-400 ml-2">({obra.qtdNotas} {obra.qtdNotas === 1 ? 'nota' : 'notas'})</span>
+                          Executado: <strong className="text-hidrotec-3">{formatarMoeda(obra.gasto)}</strong> de{' '}
+                          {formatarMoeda(obra.valor_previsto)}
+                          <span className="text-slate-400 ml-2">
+                            ({obra.qtdNotas} {obra.qtdNotas === 1 ? 'nota' : 'notas'})
+                          </span>
                           {obra.pendente > 0 && (
                             <span className="text-amber-600 ml-2 text-[11px] print:text-[9px]">
                               • +{formatarMoeda(obra.pendente)} em aprovação
@@ -875,7 +1281,10 @@ export default function Relatorio() {
                           )}
                         </span>
                         <span className="text-slate-500">
-                          Saldo livre: <strong className={obra.saldo < 0 ? 'text-red-600' : 'text-emerald-700'}>{formatarMoeda(obra.saldo)}</strong>
+                          Saldo livre:{' '}
+                          <strong className={obra.saldo < 0 ? 'text-red-600' : 'text-emerald-700'}>
+                            {formatarMoeda(obra.saldo)}
+                          </strong>
                         </span>
                       </div>
 
@@ -959,7 +1368,9 @@ export default function Relatorio() {
                       <tr key={obra.id} className="hover:bg-slate-50/70 transition-colors print:break-inside-avoid">
                         <td className="px-4 print:px-2.5 py-3 print:py-2">
                           <p className="font-bold text-hidrotec-3">{obra.nomeExibicao}</p>
-                          <p className="text-[10px] print:text-[8.5px] text-slate-400">CNO: {obra.cno || 'Não informado'}</p>
+                          <p className="text-[10px] print:text-[8.5px] text-slate-400">
+                            CNO: {obra.cno || 'Não informado'}
+                          </p>
                         </td>
                         <td className="px-4 print:px-2.5 py-3 print:py-2">
                           <p className="font-medium text-hidrotec-4">{obra.nomeFilial}</p>
@@ -988,7 +1399,11 @@ export default function Relatorio() {
                             </p>
                           )}
                         </td>
-                        <td className={`px-4 print:px-2.5 py-3 print:py-2 font-bold text-right whitespace-nowrap ${obra.saldo < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                        <td
+                          className={`px-4 print:px-2.5 py-3 print:py-2 font-bold text-right whitespace-nowrap ${
+                            obra.saldo < 0 ? 'text-red-600' : 'text-emerald-700'
+                          }`}
+                        >
                           {formatarMoeda(obra.saldo)}
                         </td>
                         <td className="px-4 print:px-2.5 py-3 print:py-2 text-center whitespace-nowrap">
@@ -1020,7 +1435,8 @@ export default function Relatorio() {
                   <tfoot>
                     <tr className="border-t-2 border-slate-200 bg-slate-50 font-bold text-xs print:text-[10px] text-hidrotec-3">
                       <td colSpan={2} className="px-4 print:px-2.5 py-3 print:py-2 uppercase">
-                        Total Consolidado ({dadosPainel.obras.length} {dadosPainel.obras.length === 1 ? 'obra' : 'obras'})
+                        Total Consolidado ({dadosPainel.obras.length}{' '}
+                        {dadosPainel.obras.length === 1 ? 'obra' : 'obras'})
                       </td>
                       <td className="px-4 print:px-2.5 py-3 print:py-2 text-center">
                         {dadosPainel.qtdNotasAprovadas}
@@ -1036,12 +1452,14 @@ export default function Relatorio() {
                           </span>
                         )}
                       </td>
-                      <td className={`px-4 print:px-2.5 py-3 print:py-2 text-right whitespace-nowrap ${dadosPainel.saldoCaixa < 0 ? 'text-red-600' : 'text-emerald-700'}`}>
+                      <td
+                        className={`px-4 print:px-2.5 py-3 print:py-2 text-right whitespace-nowrap ${
+                          dadosPainel.saldoCaixa < 0 ? 'text-red-600' : 'text-emerald-700'
+                        }`}
+                      >
                         {formatarMoeda(dadosPainel.saldoCaixa)}
                       </td>
-                      <td className="px-4 print:px-2.5 py-3 print:py-2 text-center">
-                        {percentualGeralConsumo}%
-                      </td>
+                      <td className="px-4 print:px-2.5 py-3 print:py-2 text-center">{percentualGeralConsumo}%</td>
                       <td className="print:hidden" />
                     </tr>
                   </tfoot>
