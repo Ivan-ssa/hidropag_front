@@ -1,145 +1,132 @@
-import { NavLink, useNavigate } from "react-router-dom";
+// src/components/Sidebar.jsx
+import React from 'react';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  Droplets,
-  LayoutDashboard,
-  Building2,
-  Users,
-  HardHat,
-  Receipt,
-  CheckSquare,
-  List,
-  PlusCircle,
-  LogOut,
-} from "lucide-react";
+  LayoutDashboard, FileText, Building2, Users, PieChart, Settings,
+  LogOut, Droplets, Store, UserCog, ClipboardCheck, Contact, ShieldCheck,
+  ChevronLeft, ChevronRight
+} from 'lucide-react';
 
-// Estrutura de navegação: cada grupo tem um ícone + rótulo + sublinks (listar/cadastrar)
-const grupos = [
-  {
-    label: "Usuários",
-    icon: Users,
-    links: [
-      { to: "/usuarios", label: "Listar Usuários", icon: List },
-      { to: "/usuarios/novo", label: "Cadastrar Usuário", icon: PlusCircle },
-    ],
-  },
-  {
-    label: "Filiais",
-    icon: Building2,
-    links: [
-      { to: "/filiais", label: "Listar Filiais", icon: List },
-      { to: "/filiais/nova", label: "Cadastrar Filial", icon: PlusCircle },
-    ],
-  },
-  
-  {
-    label: "Obras",
-    icon: HardHat,
-    links: [
-      { to: "/obras", label: "Listar Obras", icon: List },
-      { to: "/obras/nova", label: "Cadastrar Obra", icon: PlusCircle },
-    ],
-  },
-  {
-    label: "Notas Fiscais",
-    icon: Receipt,
-    links: [
-      { to: "/notas", label: "Listar Notas", icon: List },
-      { to: "/notas/nova", label: "Cadastrar Nota", icon: PlusCircle },
-    ],
-  },
-  {
-    label: "Aprovações",
-    icon: CheckSquare,
-    links: [
-      { to: "/aprovacoes", label: "Aprovar", icon: List },
-      { to: "/aprovacoes/nova", label: "Listar ", icon: List },
-    ],
-  },
-];
-
-const linkBase =
-  "flex items-center gap-2.5 pl-4 pr-3 py-2 text-sm rounded-md transition-colors border-l-4";
-
-function Sidebar() {
+export default function Sidebar({ collapsed, setCollapsed }) {
   const navigate = useNavigate();
 
-  const sair = () => {
-    localStorage.removeItem("tokenHidropag");
-    navigate("/login");
+  const nome = localStorage.getItem('usuarioNome') || 'Usuário';
+  const perfil = localStorage.getItem('usuarioPerfil') || 'Acesso';
+
+  const handleLogout = () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.href = '/login';
   };
 
+  const todos = ['root', 'gestor', 'lancador', 'leitor'];
+
+  const menuItems = [
+    { path: '/', icon: LayoutDashboard, label: 'Visão Geral', roles: todos },
+    { path: '/notas', icon: FileText, label: 'Notas Fiscais', roles: todos },
+    { path: '/obras', icon: Building2, label: 'Obras', roles: todos },
+    { path: '/filiais', icon: Store, label: 'Filiais', roles: todos },
+    { path: '/clientes', icon: Contact, label: 'Clientes', roles: todos },
+    { path: '/fornecedores', icon: Users, label: 'Fornecedores', roles: todos },
+    { path: '/usuarios', icon: UserCog, label: 'Usuários', roles: todos },
+    { path: '/aprovacoes', icon: ClipboardCheck, label: 'Aprovações', roles: ['root', 'gestor'] },
+    { path: '/validar', icon: ShieldCheck, label: 'Validar PDF', roles: todos },
+    { path: '/relatorios', icon: PieChart, label: 'Relatórios', roles: todos },
+    { path: '/configuracoes', icon: Settings, label: 'Configurações', roles: ['root', 'gestor'] },
+  ].filter((item) => item.roles.includes(perfil));
+
   return (
-    <aside className="w-64 shrink-0 h-screen sticky top-0 bg-ink-800 text-slate-100 flex flex-col">
-      {/* Marca */}
-      <div className="flex items-center gap-2.5 px-5 py-5 border-b border-white/10">
-        <div className="w-9 h-9 rounded-lg bg-flow-500/20 flex items-center justify-center">
-          <Droplets className="w-5 h-5 text-flow-400" strokeWidth={2.2} />
-        </div>
-        <div className="leading-tight">
-          <p className="font-display font-bold text-white text-lg tracking-tight">
-            HidroPag
-          </p>
-          <p className="text-[11px] text-slate-400 -mt-0.5">Gestão de Obras</p>
-        </div>
+    <aside 
+      className={`relative bg-white border-r border-slate-200 flex flex-col min-h-screen font-body z-20 transition-all duration-300 shrink-0 ${
+        collapsed ? 'w-20' : 'w-64'
+      }`}
+    >
+      {/* Botão flutuante na borda direita para recolher E expandir */}
+      <button
+        type="button"
+        onClick={() => setCollapsed(!collapsed)}
+        title={collapsed ? 'Expandir menu' : 'Recolher menu'}
+        className="absolute -right-3 top-9 w-6 h-6 bg-white border border-slate-200 rounded-full flex items-center justify-center text-slate-500 hover:text-hidrotec-1 hover:border-hidrotec-2 shadow-sm transition-colors cursor-pointer z-30"
+      >
+        {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+      </button>
+
+      {/* Topo com Logo */}
+      <div className={`h-24 flex items-center mb-2 transition-all duration-300 ${collapsed ? 'justify-center px-2' : 'px-8'}`}>
+        <Droplets className={`w-8 h-8 text-hidrotec-2 fill-extra shrink-0 ${collapsed ? '' : 'mr-2'}`} strokeWidth={2} />
+        {!collapsed && (
+          <h1 className="text-2xl font-display font-bold text-hidrotec-1 tracking-tight whitespace-nowrap">
+            Hidro<span className="text-hidrotec-2">Pag</span>
+          </h1>
+        )}
+      </div>
+
+      {/* Título da seção */}
+      <div className={`mb-4 ${collapsed ? 'px-2 text-center' : 'px-8'}`}>
+        <p className="text-[10px] font-bold tracking-widest text-slate-400 uppercase">
+          {collapsed ? 'Menu' : 'Menu Principal'}
+        </p>
       </div>
 
       {/* Navegação */}
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-        <NavLink
-          to="/"
-          end
-          className={({ isActive }) =>
-            `${linkBase} ${
-              isActive
-                ? "border-flow-400 bg-flow-500/15 text-white font-medium"
-                : "border-transparent text-slate-300 hover:bg-white/5 hover:text-white"
-            }`
-          }
-        >
-          <LayoutDashboard className="w-4 h-4" />
-          Início
-        </NavLink>
+      <nav className={`flex-1 flex flex-col gap-1 ${collapsed ? 'px-3' : 'px-4'}`}>
+        {menuItems.map((item) => (
+          <NavLink
+            key={item.path}
+            to={item.path}
+            end={item.path === '/'}
+            title={collapsed ? item.label : undefined}
+            className={({ isActive }) =>
+              `group relative flex items-center rounded-xl transition-colors text-sm font-medium ${
+                collapsed ? 'justify-center p-3' : 'gap-3 px-4 py-3'
+              } ${
+                isActive
+                  ? "bg-extra/60 text-hidrotec-1"
+                  : "text-hidrotec-4 hover:bg-slate-50 hover:text-hidrotec-3"
+              }`
+            }
+          >
+            <item.icon size={20} className="shrink-0" />
+            {!collapsed && <span className="truncate">{item.label}</span>}
 
-        {grupos.map((grupo) => (
-          <div key={grupo.label}>
-            <p className="flex items-center gap-2 px-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
-              <grupo.icon className="w-3.5 h-3.5" />
-              {grupo.label}
-            </p>
-            <div className="space-y-0.5">
-              {grupo.links.map((link) => (
-                <NavLink
-                  key={link.to}
-                  to={link.to}
-                  className={({ isActive }) =>
-                    `${linkBase} ml-2 ${
-                      isActive
-                        ? "border-flow-400 bg-flow-500/15 text-white font-medium"
-                        : "border-transparent text-slate-300 hover:bg-white/5 hover:text-white"
-                    }`
-                  }
-                >
-                  <link.icon className="w-3.5 h-3.5" />
-                  {link.label}
-                </NavLink>
-              ))}
-            </div>
-          </div>
+            {/* Tooltip flutuante quando o menu estiver recolhido */}
+            {collapsed && (
+              <span className="pointer-events-none absolute left-full ml-3 px-2.5 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity shadow-md z-50">
+                {item.label}
+              </span>
+            )}
+          </NavLink>
         ))}
       </nav>
 
-      {/* Rodapé / sair */}
-      <div className="px-3 py-4 border-t border-white/10">
-        <button
-          onClick={sair}
-          className="w-full flex items-center gap-2.5 pl-4 pr-3 py-2 text-sm rounded-md text-slate-300 hover:bg-white/5 hover:text-white transition-colors"
+      {/* Rodapé do Utilizador / Sair */}
+      <div className="p-4 mt-auto border-t border-slate-100">
+        <div 
+          className={`flex items-center py-3 ${collapsed ? 'justify-center px-0' : 'gap-3 px-4'}`}
+          title={collapsed ? `${nome} (${perfil})` : undefined}
         >
-          <LogOut className="w-4 h-4" />
-          Sair
+          <div className="w-9 h-9 rounded-full bg-extra flex items-center justify-center text-hidrotec-1 font-bold text-sm shrink-0">
+            {nome.charAt(0).toUpperCase()}
+          </div>
+          {!collapsed && (
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-hidrotec-3 truncate">{nome}</p>
+              <p className="text-xs text-hidrotec-4 truncate capitalize">{perfil}</p>
+            </div>
+          )}
+        </div>
+
+        <button
+          onClick={handleLogout}
+          title={collapsed ? 'Sair' : undefined}
+          className={`w-full flex items-center py-2 mt-2 text-sm font-medium text-red-400 hover:bg-red-50 hover:text-red-600 rounded-xl transition-colors cursor-pointer ${
+            collapsed ? 'justify-center px-0' : 'gap-3 px-4'
+          }`}
+        >
+          <LogOut size={18} className="shrink-0" />
+          {!collapsed && <span>Sair</span>}
         </button>
       </div>
     </aside>
   );
 }
-
-export default Sidebar;
