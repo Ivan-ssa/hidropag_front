@@ -25,6 +25,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import ValidarAssinatura from './ValidarAssinatura';
 
@@ -71,6 +73,7 @@ export default function AprovacoesList() {
   const [notaAnalisando, setNotaAnalisando] = useState(null);
   const [observacaoNova, setObservacaoNova] = useState('');
   const [processandoFila, setProcessandoFila] = useState(false);
+  const [zoomPdf, setZoomPdf] = useState(100); // Estado para controlar a escala do PDF
 
   const carregarDados = async () => {
     try {
@@ -666,6 +669,7 @@ export default function AprovacoesList() {
                               onClick={() => {
                                 setNotaAnalisando(n);
                                 setObservacaoNova('');
+                                setZoomPdf(100);
                               }}
                               className="px-3.5 py-1.5 bg-hidrotec-1 hover:bg-hidrotec-2 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
                             >
@@ -1091,12 +1095,12 @@ export default function AprovacoesList() {
       )}
 
       {/* =================================================================== */}
-      {/* MODAL: ANALISAR & ASSINAR NOTA DA FILA                              */}
+      {/* MODAL: ANALISAR & ASSINAR NOTA DA FILA (COM ZOOM ESCALADO CORRETO)  */}
       {/* =================================================================== */}
       {notaAnalisando && (
         <div className="fixed inset-0 w-screen h-screen bg-slate-900/75 backdrop-blur-sm flex justify-center items-center z-[1000] p-4">
-          <div className="bg-white rounded-2xl w-full max-w-5xl h-[85vh] shadow-2xl flex flex-col overflow-hidden">
-            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100">
+          <div className="bg-white rounded-2xl w-full max-w-5xl h-[90vh] shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 bg-slate-50">
               <div>
                 <h3 className="font-display font-bold text-lg text-hidrotec-3">
                   NF {notaAnalisando.numero_nf} — {nomeFornecedor(notaAnalisando.fornecedor)}
@@ -1108,29 +1112,66 @@ export default function AprovacoesList() {
               </div>
               <button
                 onClick={() => setNotaAnalisando(null)}
-                className="text-slate-400 hover:text-hidrotec-3 cursor-pointer"
+                className="text-slate-400 hover:text-hidrotec-3 cursor-pointer p-2 rounded-xl hover:bg-slate-200/60 transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="flex flex-1 overflow-hidden flex-col md:flex-row">
-              <div className="w-full md:w-2/3 bg-slate-100 h-1/2 md:h-full">
-                {notaAnalisando.link_pdf ? (
-                  <iframe
-                    src={`${notaAnalisando.link_pdf}#toolbar=0`}
-                    title="Pré-visualização NF"
-                    className="w-full h-full border-0"
-                  />
-                ) : (
-                  <div className="flex flex-col items-center justify-center h-full text-slate-400">
-                    <FileText className="w-12 h-12 mb-2" />
-                    <p className="text-sm">Esta nota fiscal não possui PDF anexado.</p>
-                  </div>
-                )}
+            <div className="flex flex-1 overflow-hidden flex-col md:flex-row relative">
+              
+              {/* Lado Esquerdo: Visualizador do PDF com Scale Real */}
+              <div className="w-full md:w-2/3 bg-slate-100 h-1/2 md:h-full relative overflow-hidden flex flex-col">
+                
+                {/* Barra Flutuante de Zoom (Limpa e com - e +) */}
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 bg-slate-900/85 backdrop-blur-md text-white px-3 py-1.5 rounded-full shadow-lg flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setZoomPdf((prev) => Math.max(prev - 25, 50))}
+                    className="p-1 hover:text-hidrotec-2 transition-colors cursor-pointer font-bold text-xs"
+                    title="Diminuir Zoom"
+                  >
+                    <ZoomOut size={16} />
+                  </button>
+                  <span className="text-xs font-mono font-bold w-12 text-center">{zoomPdf}%</span>
+                  <button
+                    type="button"
+                    onClick={() => setZoomPdf((prev) => Math.min(prev + 25, 250))}
+                    className="p-1 hover:text-hidrotec-2 transition-colors cursor-pointer font-bold text-xs"
+                    title="Aumentar Zoom"
+                  >
+                    <ZoomIn size={16} />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-auto p-4 flex items-start justify-center">
+                  {notaAnalisando.link_pdf ? (
+                    <div 
+                      className="transition-all duration-150 bg-white shadow-md rounded-lg overflow-hidden"
+                      style={{ 
+                        width: '100%', 
+                        height: '100%', 
+                        transform: `scale(${zoomPdf / 100})`, 
+                        transformOrigin: 'top center' 
+                      }}
+                    >
+                      <iframe
+                        src={`${notaAnalisando.link_pdf}#toolbar=0`}
+                        title="Pré-visualização NF"
+                        className="w-full h-full border-0"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center h-full text-slate-400">
+                      <FileText className="w-12 h-12 mb-2" />
+                      <p className="text-sm">Esta nota fiscal não possui PDF anexado.</p>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="w-full md:w-1/3 p-6 flex flex-col gap-4 bg-slate-50 border-l border-slate-100">
+              {/* Lado Direito: Parecer e Ações */}
+              <div className="w-full md:w-1/3 p-6 flex flex-col gap-4 bg-slate-50 border-l border-slate-100 overflow-y-auto">
                 <label className="text-xs font-bold uppercase tracking-wider text-hidrotec-4">
                   Parecer do Gestor:
                 </label>
