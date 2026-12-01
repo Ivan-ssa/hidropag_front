@@ -1,10 +1,11 @@
+// src/components/NotasList.jsx
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   FileText, Plus, Search, CheckCircle, XCircle, Clock, Eye,
   AlertCircle, X, Send, Loader2, MessageSquare, Filter, RotateCcw,
-  Paperclip, ExternalLink, Pencil, Building2, Trash2
+  Paperclip, ExternalLink, Pencil, Building2, Trash2, ChevronUp, ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
 
 export default function NotasList() {
@@ -20,6 +21,7 @@ export default function NotasList() {
   const perfil = localStorage.getItem('usuarioPerfil');
   const usuarioId = localStorage.getItem('usuarioId');
   const podeAvaliar = ['root', 'gestor'].includes(perfil);
+  const podeEditar = ['root', 'gestor', 'lancador'].includes(perfil);
 
   const hora = new Date().getHours();
   const saudacao = hora < 12 ? 'Bom dia' : hora < 18 ? 'Boa tarde' : 'Boa noite';
@@ -35,6 +37,11 @@ export default function NotasList() {
 
   const [notasSelecionadasLote, setNotasSelecionadasLote] = useState([]);
 
+  // Estados de Ordenação e Paginação
+  const [ordenacao, setOrdenacao] = useState({ campo: 'data_vencimento', direcao: 'asc' });
+  const [paginaAtual, setPaginaAtual] = useState(1);
+  const itensPorPagina = 15;
+
   const [modalAberto, setModalAberto] = useState(false);
   const [tipoAcao, setTipoAcao] = useState(null);
   const [notaSelecionada, setNotaSelecionada] = useState(null);
@@ -49,8 +56,6 @@ export default function NotasList() {
   const [arquivoEdicao, setArquivoEdicao] = useState(null);
   const [salvandoEdicao, setSalvandoEdicao] = useState(false);
   const [excluindoNota, setExcluindoNota] = useState(false);
-
-  const podeEditar = ['root', 'gestor', 'lancador'].includes(perfil);
 
   useEffect(() => {
     carregarNotas();
@@ -96,12 +101,11 @@ export default function NotasList() {
     return primeiroTexto || '';
   };
 
-  const selecionarTodasPendentes = (e) => {
+  // Selecionar todas as notas visíveis na listagem atual
+  const selecionarTodasVisiveis = (e) => {
     if (e.target.checked) {
-      const idsPendentes = notasFiltradas
-        .filter(n => Number(n.status) === 0)
-        .map(n => n.id);
-      setNotasSelecionadasLote(idsPendentes);
+      const idsVisiveis = notasPaginadas.map(n => n.id);
+      setNotasSelecionadasLote(idsVisiveis);
     } else {
       setNotasSelecionadasLote([]);
     }
@@ -133,12 +137,38 @@ export default function NotasList() {
         })
       );
 
-      alert('Notas selecionadas aprovadas e carimbadas com sucesso!');
+      alert('Notas selecionadas aprovadas com sucesso!');
       setNotasSelecionadasLote([]);
       carregarNotas();
     } catch (error) {
       console.error('Erro ao aprovar em lote:', error);
       alert('Ocorreu um erro ao processar a aprovação em lote.');
+    } finally {
+      setProcessando(false);
+    }
+  };
+
+  // Nova função para exclusão em massa
+  const excluirSelecionadasEmLote = async () => {
+    if (notasSelecionadasLote.length === 0) return;
+
+    const confirmou = window.confirm(`ATENÇÃO: Deseja realmente EXCLUIR as ${notasSelecionadasLote.length} notas selecionadas? Esta ação não pode ser desfeita.`);
+    if (!confirmou) return;
+
+    try {
+      setProcessando(true);
+      await Promise.all(
+        notasSelecionadasLote.map(async (idNota) => {
+          await axios.delete(`${API_URL}/notas/${idNota}`, config);
+        })
+      );
+
+      alert('Notas selecionadas excluídas com sucesso!');
+      setNotasSelecionadasLote([]);
+      carregarNotas();
+    } catch (error) {
+      console.error('Erro ao excluir em lote:', error);
+      alert('Ocorreu um erro ao excluir as notas selecionadas.');
     } finally {
       setProcessando(false);
     }
@@ -180,9 +210,6 @@ export default function NotasList() {
     }
   };
 
-  // -------------------------------------------------------------------
-  // EDIÇÃO COMPLETA E EXCLUSÃO (DENTRO DO MODAL)
-  // -------------------------------------------------------------------
   const abrirEdicao = (nota) => {
     setNotaEditando(nota);
     setFormEdicao({
@@ -256,6 +283,15 @@ export default function NotasList() {
     }
   };
 
+  const ordenarPor = (campo) => {
+    setPaginaAtual(1);
+    if (ordenacao.campo === campo) {
+      setOrdenacao({ campo, direcao: ordenacao.direcao === 'asc' ? 'desc' : 'asc' });
+    } else {
+      setOrdenacao({ campo, direcao: 'asc' });
+    }
+  };
+
   const notasBaseResumo = obraIdFiltro
     ? notas.filter(n => String(n.obraId || n.obra?.id) === String(obraIdFiltro))
     : notas;
@@ -289,6 +325,35 @@ export default function NotasList() {
     return matchTexto && matchStatus && matchVencimento;
   });
 
+  const notasOrdenadas = [...notasFiltradas].sort((a, b) => {
+    let valorA = a[ordenacao.campo];
+    let valorB = b[ordenacao.campo];
+
+    if (ordenacao.campo === 'fornecedor') {
+      valorA = nomeFornecedor(a.fornecedor);
+      valorB = nomeFornecedor(b.fornecedor);
+    } else if (ordenacao.campo === 'obra') {
+      valorA = a.obra?.nome_obra || a.obra?.nome || '';
+      valorB = b.obra?.nome_obra || b.obra?.nome || '';
+    }
+
+    if (valorA === null || valorA === undefined) valorA = '';
+    if (valorB === null || valorB === undefined) valorB = '';
+
+    if (typeof valorA === 'string') {
+      valorA = valorA.toLowerCase();
+      valorB = valorB.toLowerCase();
+    }
+
+    if (valorA < valorB) return ordenacao.direcao === 'asc' ? -1 : 1;
+    if (valorA > valorB) return ordenacao.direcao === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  const totalPaginas = Math.ceil(notasOrdenadas.length / itensPorPagina) || 1;
+  const indiceInicio = (paginaAtual - 1) * itensPorPagina;
+  const notasPaginadas = notasOrdenadas.slice(indiceInicio, indiceInicio + itensPorPagina);
+
   const formatarMoeda = (valor) => {
     return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(valor || 0);
   };
@@ -308,13 +373,13 @@ export default function NotasList() {
     if (Number(status) === 0) {
       if (diffDias < 0) {
         return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-red-50 text-red-700 border border-red-200" title="Vencido!">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-red-50 text-red-700 border border-red-200" title="Vencido!">
             {dataFormatada}
           </span>
         );
       } else if (diffDias <= 7) {
         return (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200" title="Vence em breve!">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200" title="Vence em breve!">
             {dataFormatada}
           </span>
         );
@@ -328,20 +393,20 @@ export default function NotasList() {
     switch (Number(status)) {
       case 1:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-green-50 text-green-600">
-            <CheckCircle size={12} /> Aprovada
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-green-50 text-green-600">
+            <CheckCircle size={10} /> Aprovada
           </span>
         );
       case 2:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-red-50 text-red-600">
-            <XCircle size={12} /> Reprovada
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-50 text-red-600">
+            <XCircle size={10} /> Reprovada
           </span>
         );
       default:
         return (
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-50 text-amber-600">
-            <Clock size={12} /> Pendente
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-50 text-amber-600">
+            <Clock size={10} /> Pendente
           </span>
         );
     }
@@ -350,8 +415,13 @@ export default function NotasList() {
   const inputCls = 'w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-hidrotec-2 focus:ring-1 focus:ring-hidrotec-2 transition-all text-hidrotec-3 bg-white';
   const labelCls = 'block text-xs font-bold text-hidrotec-4 uppercase tracking-wider mb-2';
 
+  const iconeOrdenacao = (campo) => {
+    if (ordenacao.campo !== campo) return null;
+    return ordenacao.direcao === 'asc' ? <ChevronUp size={14} className="inline ml-1 text-hidrotec-1" /> : <ChevronDown size={14} className="inline ml-1 text-hidrotec-1" />;
+  };
+
   return (
-    <div className="max-w-6xl w-full mx-auto font-body pb-12">
+    <div className="w-full px-4 md:px-6 font-body pb-12">
 
       <header className="mb-6">
         <h1 className="text-3xl font-display font-semibold text-hidrotec-3 mb-1">
@@ -426,7 +496,7 @@ export default function NotasList() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div className="flex items-center gap-2 bg-white border border-slate-200 p-1.5 rounded-2xl shadow-sm">
           <button
-            onClick={() => setFiltroStatus('todas')}
+            onClick={() => { setFiltroStatus('todas'); setPaginaAtual(1); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all ${
               filtroStatus === 'todas' ? 'bg-hidrotec-3 text-white shadow-sm' : 'text-hidrotec-4 hover:text-hidrotec-3'
             }`}
@@ -434,7 +504,7 @@ export default function NotasList() {
             Todas
           </button>
           <button
-            onClick={() => setFiltroStatus('decidir')}
+            onClick={() => { setFiltroStatus('decidir'); setPaginaAtual(1); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all ${
               filtroStatus === 'decidir' ? 'bg-amber-500 text-white shadow-sm' : 'text-hidrotec-4 hover:text-hidrotec-3'
             }`}
@@ -442,7 +512,7 @@ export default function NotasList() {
             A Decidir
           </button>
           <button
-            onClick={() => setFiltroStatus('aprovadas')}
+            onClick={() => { setFiltroStatus('aprovadas'); setPaginaAtual(1); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all ${
               filtroStatus === 'aprovadas' ? 'bg-green-600 text-white shadow-sm' : 'text-hidrotec-4 hover:text-hidrotec-3'
             }`}
@@ -450,7 +520,7 @@ export default function NotasList() {
             Aprovadas
           </button>
           <button
-            onClick={() => setFiltroStatus('reprovadas')}
+            onClick={() => { setFiltroStatus('reprovadas'); setPaginaAtual(1); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold uppercase transition-all ${
               filtroStatus === 'reprovadas' ? 'bg-red-600 text-white shadow-sm' : 'text-hidrotec-4 hover:text-hidrotec-3'
             }`}
@@ -479,7 +549,7 @@ export default function NotasList() {
             type="text"
             placeholder="Buscar NF ou fornecedor..."
             value={busca}
-            onChange={(e) => setBusca(e.target.value)}
+            onChange={(e) => { setBusca(e.target.value); setPaginaAtual(1); }}
             className="w-full pl-10 pr-4 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-hidrotec-2 bg-white"
           />
         </div>
@@ -489,37 +559,53 @@ export default function NotasList() {
           <input
             type="date"
             value={filtroVencimento}
-            onChange={(e) => setFiltroVencimento(e.target.value)}
+            onChange={(e) => { setFiltroVencimento(e.target.value); setPaginaAtual(1); }}
             className="px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-hidrotec-2 bg-white text-hidrotec-3"
           />
         </div>
 
         <button
-          onClick={() => { setBusca(''); setFiltroStatus('todas'); setFiltroVencimento(''); setSearchParams({}); }}
+          onClick={() => { setBusca(''); setFiltroStatus('todas'); setFiltroVencimento(''); setSearchParams({}); setPaginaAtual(1); }}
           className="px-4 py-2 text-xs font-bold text-slate-500 hover:text-hidrotec-3 border border-slate-200 rounded-xl flex items-center gap-1.5 transition-colors whitespace-nowrap"
         >
           <RotateCcw size={14} /> Limpar Filtros
         </button>
       </div>
 
-      {podeAvaliar && notasSelecionadasLote.length > 0 && (
-        <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-3 px-5 flex items-center justify-between gap-4 shadow-sm">
-          <div className="flex items-center gap-2 text-emerald-900 text-sm font-semibold">
-            <CheckCircle className="w-5 h-5 text-emerald-600" />
-            <span><strong>{notasSelecionadasLote.length}</strong> nota(s) pendente(s) selecionada(s).</span>
+      {/* Barra de Ações em Lote (Aprovar ou Excluir Selecionadas) */}
+      {notasSelecionadasLote.length > 0 && (
+        <div className="mb-4 bg-slate-50 border border-slate-200 rounded-2xl p-3 px-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
+          <div className="flex items-center gap-2 text-slate-700 text-sm font-semibold">
+            <CheckCircle className="w-5 h-5 text-hidrotec-1" />
+            <span><strong>{notasSelecionadasLote.length}</strong> nota(s) selecionada(s).</span>
           </div>
-          <button
-            onClick={aprovarSelecionadasEmLote}
-            disabled={processando}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm flex items-center gap-2 disabled:opacity-50"
-          >
-            {processando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
-            Aprovar Notas Selecionadas
-          </button>
+          <div className="flex items-center gap-3">
+            {podeAvaliar && (
+              <button
+                onClick={aprovarSelecionadasEmLote}
+                disabled={processando}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {processando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+                Aprovar Selecionadas
+              </button>
+            )}
+            {podeEditar && (
+              <button
+                onClick={excluirSelecionadasEmLote}
+                disabled={processando}
+                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {processando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                Excluir Selecionadas
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      {/* Tabela Otimizada para encaixar perfeitamente a 100% */}
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-6">
         <div className="overflow-x-auto min-h-[300px]">
           {carregando ? (
             <div className="flex flex-col items-center justify-center h-64 text-hidrotec-1">
@@ -531,7 +617,7 @@ export default function NotasList() {
               <AlertCircle className="w-5 h-5 mr-2" />
               {erro}
             </div>
-          ) : notasFiltradas.length === 0 ? (
+          ) : notasPaginadas.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64 text-hidrotec-4">
               <FileText className="w-12 h-12 mb-3 text-slate-300" strokeWidth={1.5} />
               <p className="font-medium mb-1">Nenhuma nota fiscal encontrada.</p>
@@ -541,117 +627,123 @@ export default function NotasList() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-hidrotec-4 bg-slate-50/50">
-                  {podeAvaliar && (
-                    <th className="px-3 py-3 w-10 text-center">
-                      <input
-                        type="checkbox"
-                        onChange={selecionarTodasPendentes}
-                        checked={
-                          notasFiltradas.filter(n => Number(n.status) === 0).length > 0 &&
-                          notasFiltradas.filter(n => Number(n.status) === 0).every(n => notasSelecionadasLote.includes(n.id))
-                        }
-                        className="rounded border-slate-300 text-hidrotec-1 focus:ring-hidrotec-1 w-4 h-4 cursor-pointer"
-                        title="Selecionar todas as pendentes visíveis"
-                      />
-                    </th>
-                  )}
-                  <th className="px-3 py-3 w-12 text-center font-semibold">Editar</th>
-                  <th className="px-3 py-3 font-semibold">NF</th>
-                  <th className="px-3 py-3 font-semibold">Fornecedor</th>
-                  <th className="px-3 py-3 font-semibold">Obra</th>
-                  <th className="px-3 py-3 font-semibold">Vencimento</th>
-                  <th className="px-3 py-3 font-semibold">Valor (R$)</th>
-                  <th className="px-3 py-3 font-semibold text-center">Status</th>
-                  <th className="px-3 py-3 font-semibold text-center">PDF</th>
-                  <th className="px-3 py-3 font-semibold text-right">Gerenciar</th>
+                  <th className="px-2 py-3 w-8 text-center">
+                    <input
+                      type="checkbox"
+                      onChange={selecionarTodasVisiveis}
+                      checked={
+                        notasPaginadas.length > 0 &&
+                        notasPaginadas.every(n => notasSelecionadasLote.includes(n.id))
+                      }
+                      className="rounded border-slate-300 text-hidrotec-1 focus:ring-hidrotec-1 w-3.5 h-3.5 cursor-pointer"
+                      title="Selecionar todas da página"
+                    />
+                  </th>
+                  <th className="px-2 py-3 w-10 text-center font-semibold">Editar</th>
+                  <th className="px-2 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors" onClick={() => ordenarPor('numero_nf')}>
+                    NF {iconeOrdenacao('numero_nf')}
+                  </th>
+                  <th className="px-3 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors" onClick={() => ordenarPor('fornecedor')}>
+                    Fornecedor {iconeOrdenacao('fornecedor')}
+                  </th>
+                  <th className="px-3 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors" onClick={() => ordenarPor('obra')}>
+                    Obra {iconeOrdenacao('obra')}
+                  </th>
+                  <th className="px-2 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors whitespace-nowrap" onClick={() => ordenarPor('data_vencimento')}>
+                    Vencimento {iconeOrdenacao('data_vencimento')}
+                  </th>
+                  <th className="px-2 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors whitespace-nowrap" onClick={() => ordenarPor('valor_total')}>
+                    Valor {iconeOrdenacao('valor_total')}
+                  </th>
+                  <th className="px-2 py-3 font-semibold text-center cursor-pointer hover:text-hidrotec-1 transition-colors" onClick={() => ordenarPor('status')}>
+                    Status {iconeOrdenacao('status')}
+                  </th>
+                  <th className="px-2 py-3 font-semibold text-center">PDF</th>
+                  <th className="px-2 py-3 font-semibold text-right">Gerenciar</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {notasFiltradas.map((nota) => {
+                {notasPaginadas.map((nota) => {
                   const ehPendente = Number(nota.status) === 0;
                   const estaSelecionada = notasSelecionadasLote.includes(nota.id);
 
                   return (
-                    <tr key={nota.id} className="hover:bg-slate-50/50 transition-colors group text-sm">
-                      {podeAvaliar && (
-                        <td className="px-3 py-2.5 text-center">
-                          {ehPendente && (
-                            <input
-                              type="checkbox"
-                              checked={estaSelecionada}
-                              onChange={() => toggleSelecionarNota(nota.id)}
-                              className="rounded border-slate-300 text-hidrotec-1 focus:ring-hidrotec-1 w-4 h-4 cursor-pointer"
-                            />
-                          )}
-                        </td>
-                      )}
+                    <tr key={nota.id} className="hover:bg-slate-50/50 transition-colors group text-xs">
+                      <td className="px-2 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={estaSelecionada}
+                          onChange={() => toggleSelecionarNota(nota.id)}
+                          className="rounded border-slate-300 text-hidrotec-1 focus:ring-hidrotec-1 w-3.5 h-3.5 cursor-pointer"
+                        />
+                      </td>
 
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="px-2 py-2 text-center">
                         {podeEditar && (
                           <button
                             onClick={() => abrirEdicao(nota)}
-                            className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-hidrotec-3 transition-colors mx-auto"
+                            className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-hidrotec-3 transition-colors mx-auto"
                             title="Editar nota"
                           >
-                            <Pencil className="w-3.5 h-3.5" />
+                            <Pencil className="w-3 h-3" />
                           </button>
                         )}
                       </td>
 
-                      <td className="px-3 py-2.5 font-bold text-hidrotec-3 whitespace-nowrap">
+                      <td className="px-2 py-2 font-bold text-hidrotec-3 whitespace-nowrap">
                         {nota.numero_nf}
                       </td>
 
-                      <td className="px-3 py-2.5 text-hidrotec-4 truncate max-w-[150px]" title={nomeFornecedor(nota.fornecedor)}>
+                      <td className="px-3 py-2 text-hidrotec-4 truncate max-w-[180px]" title={nomeFornecedor(nota.fornecedor)}>
                         {nomeFornecedor(nota.fornecedor) || '-'}
                       </td>
-                      <td className="px-3 py-2.5 font-medium text-hidrotec-3 truncate max-w-[160px]" title={nota.obra?.nome_obra || nota.obra?.nome}>
+                      <td className="px-3 py-2 font-medium text-hidrotec-3 truncate max-w-[180px]" title={nota.obra?.nome_obra || nota.obra?.nome}>
                         {nota.obra?.nome_obra || nota.obra?.nome || '-'}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-2 py-2 whitespace-nowrap">
                         {renderVencimento(nota.data_vencimento, nota.status)}
                       </td>
-                      <td className="px-3 py-2.5 font-bold text-hidrotec-3 whitespace-nowrap">
+                      <td className="px-2 py-2 font-bold text-hidrotec-3 whitespace-nowrap">
                         {formatarMoeda(nota.valor_total)}
                       </td>
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="px-2 py-2 text-center whitespace-nowrap">
                         <div className="flex flex-col items-center gap-0.5">
                           {renderStatus(nota.status)}
                           {nota.parecer && (
-                            <span className="text-[10px] text-slate-500 italic max-w-[180px] truncate flex items-center gap-1" title={nota.parecer}>
-                              <MessageSquare size={10} className="shrink-0 text-hidrotec-1" />
+                            <span className="text-[9px] text-slate-500 italic max-w-[140px] truncate flex items-center gap-1" title={nota.parecer}>
+                              <MessageSquare size={9} className="shrink-0 text-hidrotec-1" />
                               {nota.parecer}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-center">
+                      <td className="px-2 py-2 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center">
                           {nota.tem_anexo && nota.link_pdf ? (
                             <button
                               onClick={() => setNotaPdf(nota)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-xs font-bold transition-colors"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-600 hover:bg-indigo-100 text-[10px] font-bold transition-colors"
                               title="Visualizar PDF"
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye className="w-3 h-3" />
                               PDF
                             </button>
                           ) : (
                             <span title="Sem anexo" className="inline-flex items-center text-xs text-slate-300">
-                              <Paperclip className="w-3.5 h-3.5" />
+                              <Paperclip className="w-3 h-3" />
                             </span>
                           )}
                         </div>
                       </td>
 
-                      <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="px-2 py-2 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
                           {podeAvaliar && ehPendente && (
                             <>
                               <button
                                 onClick={() => abrirModalAcao(nota, 'aprovar')}
                                 disabled={processando}
-                                className="px-2.5 py-1 rounded-lg bg-green-50 text-green-600 hover:bg-green-100 text-[11px] font-bold uppercase transition-colors"
+                                className="px-2 py-1 rounded-md bg-green-50 text-green-600 hover:bg-green-100 text-[10px] font-bold uppercase transition-colors cursor-pointer"
                                 title="Aprovar nota"
                               >
                                 Aprovar
@@ -659,12 +751,21 @@ export default function NotasList() {
                               <button
                                 onClick={() => abrirModalAcao(nota, 'reprovar')}
                                 disabled={processando}
-                                className="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 text-[11px] font-bold uppercase transition-colors"
+                                className="px-2 py-1 rounded-md bg-red-50 text-red-600 hover:bg-red-100 text-[10px] font-bold uppercase transition-colors cursor-pointer"
                                 title="Reprovar nota"
                               >
                                 Reprovar
                               </button>
                             </>
+                          )}
+                          {podeEditar && (
+                            <button
+                              onClick={() => {
+                                setNotaEditando(nota);
+                                excluirNotaNoModal(nota.id); // Atalho direto se desejado ou manter via modal
+                              }}
+                              // Opcional: botão de exclusão unitária rápida se necessário
+                            />
                           )}
                         </div>
                       </td>
@@ -675,9 +776,40 @@ export default function NotasList() {
             </table>
           )}
         </div>
+
+        {/* Rodapé da Tabela com Paginação */}
+        {!carregando && notasFiltradas.length > 0 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between px-6 py-4 bg-slate-50/80 border-t border-slate-100 gap-4">
+            <p className="text-xs text-hidrotec-4">
+              Mostrando de <span className="font-bold text-hidrotec-3">{indiceInicio + 1}</span> até <span className="font-bold text-hidrotec-3">{Math.min(indiceInicio + itensPorPagina, notasFiltradas.length)}</span> de <span className="font-bold text-hidrotec-3">{notasFiltradas.length}</span> notas
+            </p>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setPaginaAtual(prev => Math.max(prev - 1, 1))}
+                disabled={paginaAtual === 1}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <ChevronLeft size={14} /> Anterior
+              </button>
+
+              <span className="text-xs font-semibold px-3 py-1 bg-white border border-slate-200 rounded-xl text-hidrotec-3">
+                Página {paginaAtual} de {totalPaginas}
+              </span>
+
+              <button
+                onClick={() => setPaginaAtual(prev => Math.min(prev + 1, totalPaginas))}
+                disabled={paginaAtual === totalPaginas}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                Próxima <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* ---------- Modal de Edição Completa com Exclusão Integrada ---------- */}
+      {/* ---------- Modais de Edição, PDF e Aprovação (Mantidos Iguais) ---------- */}
       {notaEditando && (
         <div className="fixed inset-0 w-screen h-screen bg-slate-900/60 backdrop-blur-sm flex justify-center items-center z-[1000] p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden my-8">
@@ -686,7 +818,7 @@ export default function NotasList() {
                 <Pencil className="w-5 h-5 text-hidrotec-1" />
                 Editar Nota Fiscal {notaEditando.numero_nf}
               </h3>
-              <button onClick={() => setNotaEditando(null)} className="text-slate-400 hover:text-hidrotec-3 transition-colors">
+              <button onClick={() => setNotaEditando(null)} className="text-slate-400 hover:text-hidrotec-3 transition-colors cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -745,7 +877,7 @@ export default function NotasList() {
                     type="button"
                     onClick={excluirNotaNoModal}
                     disabled={excluindoNota}
-                    className="px-4 py-2.5 text-sm font-bold rounded-xl bg-red-50 text-red-600 hover:bg-red-100 transition-colors flex items-center gap-2 disabled:opacity-50"
+                    className="px-4 py-2.5 text-sm font-bold rounded-xl bg-red-50 text-red-600 hover:bg-red-100 transition-colors flex items-center gap-2 disabled:opacity-50 cursor-pointer"
                   >
                     {excluindoNota ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
                     Excluir Nota
@@ -756,14 +888,14 @@ export default function NotasList() {
                   <button
                     type="button"
                     onClick={() => setNotaEditando(null)}
-                    className="px-5 py-2.5 text-sm font-medium rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors"
+                    className="px-5 py-2.5 text-sm font-medium rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer"
                   >
                     Cancelar
                   </button>
                   <button
                     type="submit"
                     disabled={salvandoEdicao}
-                    className="px-5 py-2.5 text-sm font-bold rounded-xl bg-hidrotec-1 hover:bg-hidrotec-2 text-white transition-all shadow-sm flex items-center gap-2 disabled:opacity-70"
+                    className="px-5 py-2.5 text-sm font-bold rounded-xl bg-hidrotec-1 hover:bg-hidrotec-2 text-white transition-all shadow-sm flex items-center gap-2 disabled:opacity-70 cursor-pointer"
                   >
                     {salvandoEdicao ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
                     Salvar Alterações
@@ -791,7 +923,7 @@ export default function NotasList() {
                 >
                   <ExternalLink size={14} /> Abrir em nova aba
                 </a>
-                <button onClick={() => setNotaPdf(null)} className="text-slate-400 hover:text-hidrotec-3 transition-colors">
+                <button onClick={() => setNotaPdf(null)} className="text-slate-400 hover:text-hidrotec-3 transition-colors cursor-pointer">
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -809,13 +941,13 @@ export default function NotasList() {
               <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 shrink-0">
                 <button
                   onClick={() => { const nota = notaPdf; setNotaPdf(null); abrirModalAcao(nota, 'reprovar'); }}
-                  className="px-5 py-2.5 text-sm font-bold rounded-xl bg-red-50 text-red-600 hover:bg-red-100 transition-colors"
+                  className="px-5 py-2.5 text-sm font-bold rounded-xl bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
                 >
                   Reprovar
                 </button>
                 <button
                   onClick={() => { const nota = notaPdf; setNotaPdf(null); abrirModalAcao(nota, 'aprovar'); }}
-                  className="px-5 py-2.5 text-sm font-bold rounded-xl bg-green-600 text-white hover:bg-green-700 transition-colors"
+                  className="px-5 py-2.5 text-sm font-bold rounded-xl bg-green-600 text-white hover:bg-green-700 transition-colors cursor-pointer"
                 >
                   Aprovar
                 </button>
@@ -833,7 +965,7 @@ export default function NotasList() {
                 {tipoAcao === 'aprovar' ? <CheckCircle className="w-5 h-5" /> : <XCircle className="w-5 h-5" />}
                 {tipoAcao === 'aprovar' ? 'Aprovar' : 'Reprovar'} Nota Fiscal {notaSelecionada?.numero_nf}
               </h3>
-              <button onClick={() => setModalAberto(false)} className="text-slate-400 hover:text-hidrotec-3 transition-colors">
+              <button onClick={() => setModalAberto(false)} className="text-slate-400 hover:text-hidrotec-3 transition-colors cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -859,14 +991,14 @@ export default function NotasList() {
                 <button
                   type="button"
                   onClick={() => setModalAberto(false)}
-                  className="px-5 py-2.5 text-sm font-medium rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors"
+                  className="px-5 py-2.5 text-sm font-medium rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={processando}
-                  className={`px-5 py-2.5 text-sm font-bold rounded-xl text-white transition-all shadow-sm flex items-center gap-2 disabled:opacity-70 ${
+                  className={`px-5 py-2.5 text-sm font-bold rounded-xl text-white transition-all shadow-sm flex items-center gap-2 disabled:opacity-70 cursor-pointer ${
                     tipoAcao === 'aprovar' ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700'
                   }`}
                 >

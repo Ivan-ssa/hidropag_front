@@ -1,10 +1,11 @@
-// src/pages/ObrasList.jsx
+// src/components/ObrasList.jsx
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { 
   Building2, Plus, Loader2, Pencil, Search, X, 
-  MapPin, Phone, Mail, FileText, Building, User, DollarSign, ExternalLink
+  MapPin, Phone, Mail, FileText, Building, User, DollarSign, ExternalLink,
+  ChevronUp, ChevronDown, ChevronLeft, ChevronRight
 } from 'lucide-react';
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:3000";
@@ -55,6 +56,11 @@ export default function ObrasList() {
   const [busca, setBusca] = useState('');
   const [filtroStatus, setFiltroStatus] = useState('todas');
   
+  // Estados de Ordenação e Paginação
+  const [ordenacao, setOrdenacao] = useState({ campo: 'nome_obra', direcao: 'asc' });
+  const [paginaAtual, setPaginaAtual] = useState(1);
+  const itensPorPagina = 15;
+
   const [obraSelecionada, setObraSelecionada] = useState(null);
 
   useEffect(() => {
@@ -107,6 +113,22 @@ export default function ObrasList() {
     }
   };
 
+  const ordenarPor = (campo) => {
+    setPaginaAtual(1);
+    if (ordenacao.campo === campo) {
+      setOrdenacao({ campo, direcao: ordenacao.direcao === 'asc' ? 'desc' : 'asc' });
+    } else {
+      setOrdenacao({ campo, direcao: 'asc' });
+    }
+  };
+
+  const iconeOrdenacao = (campo) => {
+    if (ordenacao.campo !== campo) return null;
+    return ordenacao.direcao === 'asc' 
+      ? <ChevronUp size={14} className="inline ml-1 text-hidrotec-1" /> 
+      : <ChevronDown size={14} className="inline ml-1 text-hidrotec-1" />;
+  };
+
   const obrasFiltradas = obras.filter(obra => {
     const estaInativa = obra.ativo === false || obra.status === 'Inativo';
     
@@ -130,6 +152,46 @@ export default function ObrasList() {
     return nome.includes(termo) || cno.includes(termo) || filial.includes(termo) || cliente.includes(termo) || endereco.includes(termo);
   });
 
+  // Ordenação aplicada
+  const obrasOrdenadas = [...obrasFiltradas].sort((a, b) => {
+    let valorA;
+    let valorB;
+
+    if (ordenacao.campo === 'nome_obra') {
+      valorA = a.nome_obra || a.nome || '';
+      valorB = b.nome_obra || b.nome || '';
+    } else if (ordenacao.campo === 'cliente') {
+      valorA = a.cliente?.tipo_pessoa === 'PJ' ? (a.cliente?.razao_social || '') : (a.cliente?.nome || '');
+      valorB = b.cliente?.tipo_pessoa === 'PJ' ? (b.cliente?.razao_social || '') : (b.cliente?.nome || '');
+    } else if (ordenacao.campo === 'filial') {
+      valorA = a.filial?.nome || '';
+      valorB = b.filial?.nome || '';
+    } else if (ordenacao.campo === 'valor_previsto') {
+      valorA = Number(a.valor_previsto || 0);
+      valorB = Number(b.valor_previsto || 0);
+    } else if (ordenacao.campo === 'status') {
+      valorA = getStatusInfo(a).rotulo;
+      valorB = getStatusInfo(b).rotulo;
+    } else {
+      valorA = a[ordenacao.campo] ?? '';
+      valorB = b[ordenacao.campo] ?? '';
+    }
+
+    if (typeof valorA === 'string') {
+      valorA = valorA.toLowerCase();
+      valorB = valorB.toLowerCase();
+    }
+
+    if (valorA < valorB) return ordenacao.direcao === 'asc' ? -1 : 1;
+    if (valorA > valorB) return ordenacao.direcao === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  // Paginação aplicada
+  const totalPaginas = Math.ceil(obrasOrdenadas.length / itensPorPagina) || 1;
+  const indiceInicio = (paginaAtual - 1) * itensPorPagina;
+  const obrasPaginadas = obrasOrdenadas.slice(indiceInicio, indiceInicio + itensPorPagina);
+
   const totalAtivas = obras.filter(o => o.ativo !== false && Number(o.status) !== 3).length;
 
   const abaCls = (ativa) =>
@@ -151,7 +213,7 @@ export default function ObrasList() {
   const metricasModal = obraSelecionada ? getMetricasFinanceiras(obraSelecionada) : null;
 
   return (
-    <div className="max-w-6xl w-full mx-auto font-body pb-12">
+    <div className="w-full px-4 md:px-6 font-body pb-12">
       {/* Cabeçalho */}
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
         <div>
@@ -181,22 +243,22 @@ export default function ObrasList() {
       {/* Abas e Busca */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl w-fit overflow-x-auto">
-          <button onClick={() => setFiltroStatus('todas')} className={abaCls(filtroStatus === 'todas')}>
+          <button onClick={() => { setFiltroStatus('todas'); setPaginaAtual(1); }} className={abaCls(filtroStatus === 'todas')}>
             Todas ({totalAtivas})
           </button>
-          <button onClick={() => setFiltroStatus('nova')} className={abaCls(filtroStatus === 'nova')}>
+          <button onClick={() => { setFiltroStatus('nova'); setPaginaAtual(1); }} className={abaCls(filtroStatus === 'nova')}>
             Novas
           </button>
-          <button onClick={() => setFiltroStatus('andamento')} className={abaCls(filtroStatus === 'andamento')}>
+          <button onClick={() => { setFiltroStatus('andamento'); setPaginaAtual(1); }} className={abaCls(filtroStatus === 'andamento')}>
             Em Andamento
           </button>
-          <button onClick={() => setFiltroStatus('pausada')} className={abaCls(filtroStatus === 'pausada')}>
+          <button onClick={() => { setFiltroStatus('pausada'); setPaginaAtual(1); }} className={abaCls(filtroStatus === 'pausada')}>
             Pausadas
           </button>
-          <button onClick={() => setFiltroStatus('finalizada')} className={abaCls(filtroStatus === 'finalizada')}>
+          <button onClick={() => { setFiltroStatus('finalizada'); setPaginaAtual(1); }} className={abaCls(filtroStatus === 'finalizada')}>
             Finalizadas
           </button>
-          <button onClick={() => setFiltroStatus('inativa')} className={abaCls(filtroStatus === 'inativa')}>
+          <button onClick={() => { setFiltroStatus('inativa'); setPaginaAtual(1); }} className={abaCls(filtroStatus === 'inativa')}>
             Inativas
           </button>
         </div>
@@ -207,14 +269,14 @@ export default function ObrasList() {
             type="text"
             placeholder="Buscar por obra, CNO, filial ou cliente..."
             value={busca}
-            onChange={(e) => setBusca(e.target.value)}
+            onChange={(e) => { setBusca(e.target.value); setPaginaAtual(1); }}
             className="w-full pl-10 pr-4 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-hidrotec-2 bg-white"
           />
         </div>
       </div>
 
       {/* Tabela de Obras com dados essenciais */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-6">
         <div className="overflow-x-auto min-h-[300px]">
           {carregando ? (
             <div className="flex flex-col items-center justify-center h-64 text-hidrotec-1">
@@ -225,7 +287,7 @@ export default function ObrasList() {
             <div className="flex items-center justify-center h-64 text-red-500 font-medium bg-red-50/50">
               {erro}
             </div>
-          ) : obrasFiltradas.length === 0 ? (
+          ) : obrasPaginadas.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64 text-hidrotec-4">
               <Building2 className="w-12 h-12 mb-3 text-slate-300" strokeWidth={1.5} />
               <p className="font-medium">Nenhuma obra encontrada.</p>
@@ -234,16 +296,41 @@ export default function ObrasList() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-hidrotec-4 bg-slate-50/50">
-                  <th className="px-6 py-4 font-semibold">Obra / CNO</th>
-                  <th className="px-6 py-4 font-semibold">Cliente</th>
-                  <th className="px-6 py-4 font-semibold">Filial</th>
-                  <th className="px-6 py-4 font-semibold">Valor Previsto</th>
-                  <th className="px-6 py-4 font-semibold text-center">Status</th>
+                  <th 
+                    className="px-6 py-4 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                    onClick={() => ordenarPor('nome_obra')}
+                  >
+                    Obra / CNO {iconeOrdenacao('nome_obra')}
+                  </th>
+                  <th 
+                    className="px-6 py-4 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                    onClick={() => ordenarPor('cliente')}
+                  >
+                    Cliente {iconeOrdenacao('cliente')}
+                  </th>
+                  <th 
+                    className="px-6 py-4 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                    onClick={() => ordenarPor('filial')}
+                  >
+                    Filial {iconeOrdenacao('filial')}
+                  </th>
+                  <th 
+                    className="px-6 py-4 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors whitespace-nowrap select-none"
+                    onClick={() => ordenarPor('valor_previsto')}
+                  >
+                    Valor Previsto {iconeOrdenacao('valor_previsto')}
+                  </th>
+                  <th 
+                    className="px-6 py-4 font-semibold text-center cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                    onClick={() => ordenarPor('status')}
+                  >
+                    Status {iconeOrdenacao('status')}
+                  </th>
                   <th className="px-6 py-4 font-semibold text-right">Ação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-50">
-                {obrasFiltradas.map((obra) => {
+                {obrasPaginadas.map((obra) => {
                   const statusInfo = getStatusInfo(obra);
                   const nomeCliente = obra.cliente?.tipo_pessoa === 'PJ' 
                     ? obra.cliente?.razao_social 
@@ -265,7 +352,7 @@ export default function ObrasList() {
                       </td>
 
                       <td className="px-6 py-4 text-sm text-hidrotec-4">
-                        <span className="font-medium text-hidrotec-3 block truncate max-w-[200px]">
+                        <span className="font-medium text-hidrotec-3 block truncate max-w-[260px]" title={nomeCliente}>
                           {nomeCliente}
                         </span>
                         <span className="text-xs text-slate-400">
@@ -284,11 +371,11 @@ export default function ObrasList() {
                         )}
                       </td>
 
-                      <td className="px-6 py-4 text-sm font-semibold text-hidrotec-3">
+                      <td className="px-6 py-4 text-sm font-semibold text-hidrotec-3 whitespace-nowrap">
                         {formatarMoeda(obra.valor_previsto)}
                       </td>
 
-                      <td className="px-6 py-4 text-center">
+                      <td className="px-6 py-4 text-center whitespace-nowrap">
                         <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${statusInfo.cor}`}>
                           {statusInfo.rotulo}
                         </span>
@@ -301,7 +388,7 @@ export default function ObrasList() {
                             e.stopPropagation();
                             navigate(`/obras/editar/${obra.id}`);
                           }}
-                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-orange-50 text-orange-600 hover:bg-orange-100 transition-colors mr-2"
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-orange-50 text-orange-600 hover:bg-orange-100 transition-colors mr-2 cursor-pointer"
                           title="Editar Obra"
                         >
                           <Pencil className="w-4 h-4" />
@@ -314,6 +401,39 @@ export default function ObrasList() {
             </table>
           )}
         </div>
+
+        {/* Rodapé da Tabela com Paginação */}
+        {!carregando && obrasFiltradas.length > 0 && (
+          <div className="flex flex-col sm:flex-row items-center justify-between px-6 py-4 bg-slate-50/80 border-t border-slate-100 gap-4">
+            <p className="text-xs text-hidrotec-4">
+              Mostrando de <span className="font-bold text-hidrotec-3">{indiceInicio + 1}</span> até <span className="font-bold text-hidrotec-3">{Math.min(indiceInicio + itensPorPagina, obrasFiltradas.length)}</span> de <span className="font-bold text-hidrotec-3">{obrasFiltradas.length}</span> obras
+            </p>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPaginaAtual(prev => Math.max(prev - 1, 1))}
+                disabled={paginaAtual === 1}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <ChevronLeft size={14} /> Anterior
+              </button>
+
+              <span className="text-xs font-semibold px-3 py-1 bg-white border border-slate-200 rounded-xl text-hidrotec-3">
+                Página {paginaAtual} de {totalPaginas}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setPaginaAtual(prev => Math.min(prev + 1, totalPaginas))}
+                disabled={paginaAtual === totalPaginas}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                Próxima <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ============================================================== */}
@@ -352,7 +472,7 @@ export default function ObrasList() {
 
               <button 
                 onClick={() => setObraSelecionada(null)}
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-hidrotec-3 hover:bg-slate-200/50 transition-colors"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-hidrotec-3 hover:bg-slate-200/50 transition-colors cursor-pointer"
               >
                 <X size={24} />
               </button>
@@ -522,14 +642,14 @@ export default function ObrasList() {
                 <button
                   type="button"
                   onClick={() => setObraSelecionada(null)}
-                  className="px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-200/60 rounded-xl transition-colors"
+                  className="px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-200/60 rounded-xl transition-colors cursor-pointer"
                 >
                   Fechar
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate(`/obras/editar/${obraSelecionada.id}`)}
-                  className="px-5 py-2.5 text-sm font-bold bg-hidrotec-1 hover:bg-hidrotec-2 text-white rounded-xl flex items-center gap-2 shadow-sm transition-all"
+                  className="px-5 py-2.5 text-sm font-bold bg-hidrotec-1 hover:bg-hidrotec-2 text-white rounded-xl flex items-center gap-2 shadow-sm transition-all cursor-pointer"
                 >
                   <Pencil size={16} />
                   Editar Obra
