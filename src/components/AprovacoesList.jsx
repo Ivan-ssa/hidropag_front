@@ -1,3 +1,4 @@
+// src/components/AprovacoesList.jsx
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import {
@@ -20,6 +21,10 @@ import {
   DollarSign,
   Ban,
   ClipboardCheck,
+  ChevronUp,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import ValidarAssinatura from './ValidarAssinatura';
 
@@ -30,7 +35,7 @@ export default function AprovacoesList() {
   const usuarioId = localStorage.getItem('usuarioId') || sessionStorage.getItem('usuarioId');
   const config = { headers: { Authorization: `Bearer ${token}` } };
 
-  const [abaAtiva, setAbaAtiva] = useState('historico'); // 'historico' | 'fila' | 'validar'
+  const [abaAtiva, setAbaAtiva] = useState('fila'); // 'fila' | 'historico' | 'validar'
   const [aprovacoes, setAprovacoes] = useState([]);
   const [notas, setNotas] = useState([]);
   const [carregando, setCarregando] = useState(true);
@@ -40,8 +45,22 @@ export default function AprovacoesList() {
   const [filtroDecisao, setFiltroDecisao] = useState('todas'); // 'todas' | '1' | '2'
   const [hashCopiado, setHashCopiado] = useState(null);
 
+  // Estados de Ordenação e Paginação para o Histórico
+  const [ordenacaoHistorico, setOrdenacaoHistorico] = useState({ campo: 'decidido_em', direcao: 'desc' });
+  const [paginaAtualHistorico, setPaginaAtualHistorico] = useState(1);
+
+  // Estados de Ordenação e Paginação para a Fila de Assinatura
+  const [ordenacaoFila, setOrdenacaoFila] = useState({ campo: 'data_vencimento', direcao: 'asc' });
+  const [paginaAtualFila, setPaginaAtualFila] = useState(1);
+
+  const itensPorPagina = 15;
+
+  // Seleção em lote na Fila de Assinatura
+  const [notasSelecionadasLote, setNotasSelecionadasLote] = useState([]);
+  const [processandoLote, setProcessandoLote] = useState(false);
+
   // Modal de Visualização de PDF
-  const [pdfModal, setPdfModal] = useState(null); // { numero_nf, link_pdf, statusTexto }
+  const [pdfModal, setPdfModal] = useState(null); // { numero_nf, link_pdf }
 
   // Modal de Retificação (PUT /aprovacoes/:id)
   const [aprovacaoEditando, setAprovacaoEditando] = useState(null);
@@ -66,6 +85,7 @@ export default function AprovacoesList() {
         ? resNotas.data
         : resNotas.data?.data || [];
       setNotas(listaNotas);
+      setNotasSelecionadasLote([]);
     } catch (err) {
       console.error('Erro ao carregar central de aprovações:', err);
     } finally {
@@ -77,7 +97,6 @@ export default function AprovacoesList() {
     carregarDados();
   }, []);
 
-  // Mapa rápido de notas por ID para cruzar link_pdf, fornecedor e obra
   const notasMap = notas.reduce((acc, nota) => {
     acc[nota.id] = nota;
     return acc;
@@ -91,6 +110,37 @@ export default function AprovacoesList() {
 
   const formatarMoeda = (valor) =>
     new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(valor) || 0);
+
+  const renderVencimento = (dataStr, status) => {
+    if (!dataStr) return '-';
+    const dataSomente = String(dataStr).slice(0, 10);
+    const [ano, mes, dia] = dataSomente.split('-');
+    const dataFormatada = `${dia}/${mes}/${ano}`;
+
+    const dataVenc = new Date(Date.UTC(Number(ano), Number(mes) - 1, Number(dia)));
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+
+    const diffDias = Math.ceil((dataVenc - hoje) / (1000 * 60 * 60 * 24));
+
+    if (Number(status) === 0) {
+      if (diffDias < 0) {
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-red-50 text-red-700 border border-red-200" title="Vencido!">
+            {dataFormatada}
+          </span>
+        );
+      } else if (diffDias <= 7) {
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200" title="Vence em breve!">
+            {dataFormatada}
+          </span>
+        );
+      }
+    }
+
+    return <span className="text-hidrotec-4">{dataFormatada}</span>;
+  };
 
   const copiarHash = (hash) => {
     if (!hash) return;
@@ -110,6 +160,58 @@ export default function AprovacoesList() {
 
   const totalAssinados = aprovacoes.filter((a) => Boolean(a.hash_assinatura)).length;
   const notasPendentes = notas.filter((n) => Number(n.status) === 0);
+
+  // --- SELEÇÃO EM LOTE DA FILA ---
+  const selecionarTodasFila = (e) => {
+    if (e.target.checked) {
+      const idsVisiveis = notasPaginadasFila.map((n) => n.id);
+      setNotasSelecionadasLote(idsVisiveis);
+    } else {
+      setNotasSelecionadasLote([]);
+    }
+  };
+
+  const toggleSelecionarNotaFila = (id) => {
+    setNotasSelecionadasLote((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const aprovarSelecionadasEmLote = async () => {
+    if (notasSelecionadasLote.length === 0) return;
+
+    const confirmou = window.confirm(
+      `Deseja realmente APROVAR em lote as ${notasSelecionadasLote.length} notas selecionadas?`
+    );
+    if (!confirmou) return;
+
+    try {
+      setProcessandoLote(true);
+      await Promise.all(
+        notasSelecionadasLote.map(async (idNota) => {
+          await axios.post(
+            `${API_URL}/aprovacoes`,
+            {
+              decisao: 1,
+              observacao: 'Aprovação em lote',
+              nota: idNota,
+              usuario: usuarioId,
+            },
+            config
+          );
+        })
+      );
+
+      alert('Notas selecionadas aprovadas e carimbadas com sucesso!');
+      setNotasSelecionadasLote([]);
+      carregarDados();
+    } catch (err) {
+      console.error('Erro ao aprovar em lote:', err);
+      alert('Ocorreu um erro ao processar a aprovação em lote.');
+    } finally {
+      setProcessandoLote(false);
+    }
+  };
 
   // --- RETIFICAR PARECER (PUT /aprovacoes/:id) ---
   const abrirRetificacao = (aprovacao) => {
@@ -200,30 +302,143 @@ export default function AprovacoesList() {
     }
   };
 
-  // --- FILTRAGEM DO HISTÓRICO ---
-  const aprovacoesFiltradas = aprovacoes
-    .filter((a) => {
-      if (filtroDecisao !== 'todas' && String(a.decisao) !== filtroDecisao) {
-        return false;
-      }
+  // --- ORDENAÇÃO E FILTRAGEM DO HISTÓRICO ---
+  const ordenarHistorico = (campo) => {
+    setPaginaAtualHistorico(1);
+    if (ordenacaoHistorico.campo === campo) {
+      setOrdenacaoHistorico({ campo, direcao: ordenacaoHistorico.direcao === 'asc' ? 'desc' : 'asc' });
+    } else {
+      setOrdenacaoHistorico({ campo, direcao: 'asc' });
+    }
+  };
 
-      const notaCompleta = notasMap[a.nota?.id] || a.nota || {};
-      const termo = busca.toLowerCase();
+  const iconeOrdenacaoHistorico = (campo) => {
+    if (ordenacaoHistorico.campo !== campo) return null;
+    return ordenacaoHistorico.direcao === 'asc' 
+      ? <ChevronUp size={14} className="inline ml-1 text-hidrotec-1" /> 
+      : <ChevronDown size={14} className="inline ml-1 text-hidrotec-1" />;
+  };
 
-      return (
-        String(notaCompleta.numero_nf || '').toLowerCase().includes(termo) ||
-        String(a.usuario?.nome || '').toLowerCase().includes(termo) ||
-        nomeFornecedor(notaCompleta.fornecedor).toLowerCase().includes(termo) ||
-        String(a.hash_assinatura || '').toLowerCase().includes(termo)
-      );
-    })
-    .sort((a, b) => new Date(b.decidido_em || 0) - new Date(a.decidido_em || 0));
+  const aprovacoesFiltradas = aprovacoes.filter((a) => {
+    if (filtroDecisao !== 'todas' && String(a.decisao) !== filtroDecisao) {
+      return false;
+    }
+
+    const notaCompleta = notasMap[a.nota?.id] || a.nota || {};
+    const termo = busca.toLowerCase();
+
+    return (
+      String(notaCompleta.numero_nf || '').toLowerCase().includes(termo) ||
+      String(a.usuario?.nome || '').toLowerCase().includes(termo) ||
+      nomeFornecedor(notaCompleta.fornecedor).toLowerCase().includes(termo) ||
+      String(a.hash_assinatura || '').toLowerCase().includes(termo)
+    );
+  });
+
+  const aprovacoesOrdenadas = [...aprovacoesFiltradas].sort((a, b) => {
+    let valorA;
+    let valorB;
+
+    const notaA = notasMap[a.nota?.id] || a.nota || {};
+    const notaB = notasMap[b.nota?.id] || b.nota || {};
+
+    if (ordenacaoHistorico.campo === 'numero_nf') {
+      valorA = Number(notaA.numero_nf || 0);
+      valorB = Number(notaB.numero_nf || 0);
+    } else if (ordenacaoHistorico.campo === 'fornecedor') {
+      valorA = nomeFornecedor(notaA.fornecedor);
+      valorB = nomeFornecedor(notaB.fornecedor);
+    } else if (ordenacaoHistorico.campo === 'valor_total') {
+      valorA = Number(notaA.valor_total || 0);
+      valorB = Number(notaB.valor_total || 0);
+    } else if (ordenacaoHistorico.campo === 'gestor') {
+      valorA = a.usuario?.nome || '';
+      valorB = b.usuario?.nome || '';
+    } else if (ordenacaoHistorico.campo === 'decidido_em') {
+      valorA = new Date(a.decidido_em || 0).getTime();
+      valorB = new Date(b.decidido_em || 0).getTime();
+    } else if (ordenacaoHistorico.campo === 'decisao') {
+      valorA = Number(a.decisao || 0);
+      valorB = Number(b.decisao || 0);
+    } else {
+      valorA = a[ordenacaoHistorico.campo] ?? '';
+      valorB = b[ordenacaoHistorico.campo] ?? '';
+    }
+
+    if (typeof valorA === 'string') {
+      valorA = valorA.toLowerCase();
+      valorB = valorB.toLowerCase();
+    }
+
+    if (valorA < valorB) return ordenacaoHistorico.direcao === 'asc' ? -1 : 1;
+    if (valorA > valorB) return ordenacaoHistorico.direcao === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  const totalPaginasHistorico = Math.ceil(aprovacoesOrdenadas.length / itensPorPagina) || 1;
+  const indiceInicioHistorico = (paginaAtualHistorico - 1) * itensPorPagina;
+  const aprovacoesPaginadas = aprovacoesOrdenadas.slice(indiceInicioHistorico, indiceInicioHistorico + itensPorPagina);
+
+  // --- ORDENAÇÃO E PAGINAÇÃO DA FILA ---
+  const ordenarFila = (campo) => {
+    setPaginaAtualFila(1);
+    if (ordenacaoFila.campo === campo) {
+      setOrdenacaoFila({ campo, direcao: ordenacaoFila.direcao === 'asc' ? 'desc' : 'asc' });
+    } else {
+      setOrdenacaoFila({ campo, direcao: 'asc' });
+    }
+  };
+
+  const iconeOrdenacaoFila = (campo) => {
+    if (ordenacaoFila.campo !== campo) return null;
+    return ordenacaoFila.direcao === 'asc' 
+      ? <ChevronUp size={14} className="inline ml-1 text-hidrotec-1" /> 
+      : <ChevronDown size={14} className="inline ml-1 text-hidrotec-1" />;
+  };
+
+  const filaOrdenada = [...notasPendentes].sort((a, b) => {
+    let valorA;
+    let valorB;
+
+    if (ordenacaoFila.campo === 'numero_nf') {
+      valorA = Number(a.numero_nf || 0);
+      valorB = Number(b.numero_nf || 0);
+    } else if (ordenacaoFila.campo === 'fornecedor') {
+      valorA = nomeFornecedor(a.fornecedor);
+      valorB = nomeFornecedor(b.fornecedor);
+    } else if (ordenacaoFila.campo === 'obra') {
+      valorA = a.obra?.nome_obra || a.obra?.nome || '';
+      valorB = b.obra?.nome_obra || b.obra?.nome || '';
+    } else if (ordenacaoFila.campo === 'data_vencimento') {
+      valorA = a.data_vencimento ? new Date(a.data_vencimento).getTime() : 0;
+      valorB = b.data_vencimento ? new Date(b.data_vencimento).getTime() : 0;
+    } else if (ordenacaoFila.campo === 'valor_total') {
+      valorA = Number(a.valor_total || 0);
+      valorB = Number(b.valor_total || 0);
+    } else {
+      valorA = a[ordenacaoFila.campo] ?? '';
+      valorB = b[ordenacaoFila.campo] ?? '';
+    }
+
+    if (typeof valorA === 'string') {
+      valorA = valorA.toLowerCase();
+      valorB = valorB.toLowerCase();
+    }
+
+    if (valorA < valorB) return ordenacaoFila.direcao === 'asc' ? -1 : 1;
+    if (valorA > valorB) return ordenacaoFila.direcao === 'asc' ? 1 : -1;
+    return 0;
+  });
+
+  const totalPaginasFila = Math.ceil(filaOrdenada.length / itensPorPagina) || 1;
+  const indiceInicioFila = (paginaAtualFila - 1) * itensPorPagina;
+  const notasPaginadasFila = filaOrdenada.slice(indiceInicioFila, indiceInicioFila + itensPorPagina);
 
   const inputCls =
     'w-full px-4 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-hidrotec-2 focus:ring-1 focus:ring-hidrotec-2 transition-all text-hidrotec-3 bg-white';
 
   return (
-    <div className="max-w-6xl w-full mx-auto font-body pb-12">
+    <div className="w-full px-4 md:px-6 font-body pb-12">
       {/* Cabeçalho */}
       <header className="mb-6">
         <h1 className="text-3xl font-display font-semibold text-hidrotec-3 mb-1 flex items-center gap-2.5">
@@ -290,23 +505,11 @@ export default function AprovacoesList() {
         </div>
       </div>
 
-      {/* Navegação por Abas */}
+      {/* Navegação por Abas (Fila de Assinatura primeiro) */}
       <div className="flex flex-wrap items-center gap-2 bg-white border border-slate-200 p-1.5 rounded-2xl shadow-sm mb-6 w-fit">
         <button
-          onClick={() => setAbaAtiva('historico')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase flex items-center gap-2 transition-all ${
-            abaAtiva === 'historico'
-              ? 'bg-hidrotec-3 text-white shadow-sm'
-              : 'text-hidrotec-4 hover:text-hidrotec-3'
-          }`}
-        >
-          <ShieldCheck size={15} />
-          Histórico & Carimbos ({aprovacoes.length})
-        </button>
-
-        <button
           onClick={() => setAbaAtiva('fila')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase flex items-center gap-2 transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase flex items-center gap-2 transition-all cursor-pointer ${
             abaAtiva === 'fila'
               ? 'bg-amber-500 text-white shadow-sm'
               : 'text-hidrotec-4 hover:text-hidrotec-3'
@@ -317,8 +520,20 @@ export default function AprovacoesList() {
         </button>
 
         <button
+          onClick={() => setAbaAtiva('historico')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase flex items-center gap-2 transition-all cursor-pointer ${
+            abaAtiva === 'historico'
+              ? 'bg-hidrotec-3 text-white shadow-sm'
+              : 'text-hidrotec-4 hover:text-hidrotec-3'
+          }`}
+        >
+          <ShieldCheck size={15} />
+          Histórico & Carimbos ({aprovacoes.length})
+        </button>
+
+        <button
           onClick={() => setAbaAtiva('validar')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase flex items-center gap-2 transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold uppercase flex items-center gap-2 transition-all cursor-pointer ${
             abaAtiva === 'validar'
               ? 'bg-emerald-600 text-white shadow-sm'
               : 'text-hidrotec-4 hover:text-hidrotec-3'
@@ -330,7 +545,179 @@ export default function AprovacoesList() {
       </div>
 
       {/* =================================================================== */}
-      {/* ABA 1: HISTÓRICO DE AUDITORIA E CARIMBOS                            */}
+      {/* ABA 1: FILA RÁPIDA DE ASSINATURA                                    */}
+      {/* =================================================================== */}
+      {abaAtiva === 'fila' && (
+        <>
+          {/* Barra de Ação em Lote (Aprovação em Massa) */}
+          {notasSelecionadasLote.length > 0 && (
+            <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-3 px-5 flex items-center justify-between gap-4 shadow-sm animate-in fade-in">
+              <div className="flex items-center gap-2 text-emerald-900 text-sm font-semibold">
+                <CheckCircle className="w-5 h-5 text-emerald-600" />
+                <span><strong>{notasSelecionadasLote.length}</strong> nota(s) pendente(s) selecionada(s) para aprovação em massa.</span>
+              </div>
+              <button
+                onClick={aprovarSelecionadasEmLote}
+                disabled={processandoLote}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {processandoLote ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+                Aprovar Notas Selecionadas
+              </button>
+            </div>
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-6">
+            <div className="overflow-x-auto min-h-[300px]">
+              {notasPendentes.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-64 text-hidrotec-4">
+                  <CheckCircle className="w-12 h-12 mb-3 text-emerald-400" strokeWidth={1.5} />
+                  <p className="font-medium text-slate-700">Tudo em dia!</p>
+                  <p className="text-sm">Não há notas fiscais aguardando assinatura no momento.</p>
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-hidrotec-4 bg-slate-50/60">
+                      <th className="px-4 py-3 w-10 text-center">
+                        <input
+                          type="checkbox"
+                          onChange={selecionarTodasFila}
+                          checked={
+                            notasPaginadasFila.length > 0 &&
+                            notasPaginadasFila.every((n) => notasSelecionadasLote.includes(n.id))
+                          }
+                          className="rounded border-slate-300 text-hidrotec-1 focus:ring-hidrotec-1 w-4 h-4 cursor-pointer"
+                          title="Selecionar todas as pendentes visíveis"
+                        />
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                        onClick={() => ordenarFila('numero_nf')}
+                      >
+                        NF {iconeOrdenacaoFila('numero_nf')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                        onClick={() => ordenarFila('fornecedor')}
+                      >
+                        Fornecedor {iconeOrdenacaoFila('fornecedor')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                        onClick={() => ordenarFila('obra')}
+                      >
+                        Obra {iconeOrdenacaoFila('obra')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none whitespace-nowrap"
+                        onClick={() => ordenarFila('valor_total')}
+                      >
+                        Valor {iconeOrdenacaoFila('valor_total')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none whitespace-nowrap"
+                        onClick={() => ordenarFila('data_vencimento')}
+                      >
+                        Vencimento {iconeOrdenacaoFila('data_vencimento')}
+                      </th>
+                      <th className="px-4 py-3 font-semibold text-center">Anexo PDF</th>
+                      <th className="px-4 py-3 font-semibold text-right">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {notasPaginadasFila.map((n) => {
+                      const estaSelecionada = notasSelecionadasLote.includes(n.id);
+
+                      return (
+                        <tr key={n.id} className="hover:bg-slate-50/60 transition-colors">
+                          <td className="px-4 py-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={estaSelecionada}
+                              onChange={() => toggleSelecionarNotaFila(n.id)}
+                              className="rounded border-slate-300 text-hidrotec-1 focus:ring-hidrotec-1 w-4 h-4 cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-4 py-3 font-bold text-hidrotec-3">{n.numero_nf}</td>
+                          <td className="px-4 py-3 text-slate-600 truncate max-w-[180px]" title={nomeFornecedor(n.fornecedor)}>{nomeFornecedor(n.fornecedor)}</td>
+                          <td className="px-4 py-3 text-slate-700 truncate max-w-[180px]" title={n.obra?.nome_obra || n.obra?.nome}>
+                            {n.obra?.nome_obra || n.obra?.nome || '-'}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-hidrotec-3 whitespace-nowrap">
+                            {formatarMoeda(n.valor_total)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            {renderVencimento(n.data_vencimento, n.status)}
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            {n.tem_anexo ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700">
+                                <FileText size={12} /> Pronto p/ carimbo
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                                <Paperclip size={12} /> Sem PDF
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              onClick={() => {
+                                setNotaAnalisando(n);
+                                setObservacaoNova('');
+                              }}
+                              className="px-3.5 py-1.5 bg-hidrotec-1 hover:bg-hidrotec-2 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                            >
+                              Analisar & Assinar
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Rodapé de Paginação da Fila */}
+            {!carregando && filaOrdenada.length > 0 && (
+              <div className="flex flex-col sm:flex-row items-center justify-between px-6 py-4 bg-slate-50/80 border-t border-slate-100 gap-4">
+                <p className="text-xs text-hidrotec-4">
+                  Mostrando de <span className="font-bold text-hidrotec-3">{indiceInicioFila + 1}</span> até <span className="font-bold text-hidrotec-3">{Math.min(indiceInicioFila + itensPorPagina, filaOrdenada.length)}</span> de <span className="font-bold text-hidrotec-3">{filaOrdenada.length}</span> notas pendentes
+                </p>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaginaAtualFila(prev => Math.max(prev - 1, 1))}
+                    disabled={paginaAtualFila === 1}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft size={14} /> Anterior
+                  </button>
+
+                  <span className="text-xs font-semibold px-3 py-1 bg-white border border-slate-200 rounded-xl text-hidrotec-3">
+                    Página {paginaAtualFila} de {totalPaginasFila}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaginaAtualFila(prev => Math.min(prev + 1, totalPaginasFila))}
+                    disabled={paginaAtualFila === totalPaginasFila}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    Próxima <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* =================================================================== */}
+      {/* ABA 2: HISTÓRICO DE AUDITORIA E CARIMBOS                            */}
       {/* =================================================================== */}
       {abaAtiva === 'historico' && (
         <>
@@ -341,7 +728,7 @@ export default function AprovacoesList() {
                 type="text"
                 placeholder="Buscar por NF, gestor, fornecedor ou hash SHA-256..."
                 value={busca}
-                onChange={(e) => setBusca(e.target.value)}
+                onChange={(e) => { setBusca(e.target.value); setPaginaAtualHistorico(1); }}
                 className="w-full pl-10 pr-4 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:border-hidrotec-2 bg-white"
               />
             </div>
@@ -349,8 +736,8 @@ export default function AprovacoesList() {
             <div className="flex items-center gap-2 w-full md:w-auto">
               <select
                 value={filtroDecisao}
-                onChange={(e) => setFiltroDecisao(e.target.value)}
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white text-hidrotec-3 focus:outline-none focus:border-hidrotec-2"
+                onChange={(e) => { setFiltroDecisao(e.target.value); setPaginaAtualHistorico(1); }}
+                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white text-hidrotec-3 focus:outline-none focus:border-hidrotec-2 cursor-pointer"
               >
                 <option value="todas">Todas as Decisões</option>
                 <option value="1">Somente Aprovadas</option>
@@ -359,7 +746,7 @@ export default function AprovacoesList() {
 
               <button
                 onClick={carregarDados}
-                className="px-3.5 py-2 text-xs font-bold text-slate-600 hover:text-hidrotec-3 border border-slate-200 rounded-xl flex items-center gap-1.5 transition-colors"
+                className="px-3.5 py-2 text-xs font-bold text-slate-600 hover:text-hidrotec-3 border border-slate-200 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
                 title="Atualizar lista"
               >
                 <RotateCcw size={14} /> Atualizar
@@ -367,14 +754,14 @@ export default function AprovacoesList() {
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden mb-6">
+            <div className="overflow-x-auto min-h-[300px]">
               {carregando ? (
                 <div className="flex flex-col items-center justify-center h-64 text-hidrotec-1">
                   <Loader2 className="w-8 h-8 animate-spin mb-3" />
                   <p className="text-sm text-hidrotec-4">Carregando registros de auditoria...</p>
                 </div>
-              ) : aprovacoesFiltradas.length === 0 ? (
+              ) : aprovacoesPaginadas.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-64 text-hidrotec-4">
                   <ShieldCheck className="w-12 h-12 mb-3 text-slate-300" strokeWidth={1.5} />
                   <p className="font-medium">Nenhum registro de aprovação encontrado.</p>
@@ -383,17 +770,37 @@ export default function AprovacoesList() {
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-hidrotec-4 bg-slate-50/60">
-                      <th className="px-4 py-3 font-semibold">Nota / Fornecedor</th>
-                      <th className="px-4 py-3 font-semibold">Valor</th>
-                      <th className="px-4 py-3 font-semibold">Gestor / Data</th>
-                      <th className="px-4 py-3 font-semibold text-center">Decisão</th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                        onClick={() => ordenarHistorico('numero_nf')}
+                      >
+                        Nota / Fornecedor {iconeOrdenacaoHistorico('numero_nf')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none whitespace-nowrap"
+                        onClick={() => ordenarHistorico('valor_total')}
+                      >
+                        Valor {iconeOrdenacaoHistorico('valor_total')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                        onClick={() => ordenarHistorico('gestor')}
+                      >
+                        Gestor / Data {iconeOrdenacaoHistorico('gestor')}
+                      </th>
+                      <th 
+                        className="px-4 py-3 font-semibold text-center cursor-pointer hover:text-hidrotec-1 transition-colors select-none"
+                        onClick={() => ordenarHistorico('decisao')}
+                      >
+                        Decisão {iconeOrdenacaoHistorico('decisao')}
+                      </th>
                       <th className="px-4 py-3 font-semibold">Assinatura Eletrônica</th>
                       <th className="px-4 py-3 font-semibold">Parecer</th>
                       <th className="px-4 py-3 font-semibold text-right">Auditoria</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {aprovacoesFiltradas.map((a) => {
+                    {aprovacoesPaginadas.map((a) => {
                       const notaCompleta = notasMap[a.nota?.id] || a.nota || {};
                       const aprovado = Number(a.decisao) === 1;
 
@@ -404,7 +811,7 @@ export default function AprovacoesList() {
                               NF {notaCompleta.numero_nf || '-'}
                             </p>
                             <p
-                              className="text-xs text-hidrotec-4 truncate max-w-[160px]"
+                              className="text-xs text-hidrotec-4 truncate max-w-[180px]"
                               title={nomeFornecedor(notaCompleta.fornecedor)}
                             >
                               {nomeFornecedor(notaCompleta.fornecedor)}
@@ -424,7 +831,7 @@ export default function AprovacoesList() {
                             </p>
                           </td>
 
-                          <td className="px-4 py-3 text-center">
+                          <td className="px-4 py-3 text-center whitespace-nowrap">
                             {aprovado ? (
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-green-50 text-green-700">
                                 <CheckCircle size={12} /> Aprovado
@@ -454,7 +861,7 @@ export default function AprovacoesList() {
                                 </div>
                                 <button
                                   onClick={() => copiarHash(a.hash_assinatura)}
-                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 transition-colors"
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 transition-colors cursor-pointer"
                                   title="Copiar Hash SHA-256"
                                 >
                                   {hashCopiado === a.hash_assinatura ? (
@@ -486,7 +893,7 @@ export default function AprovacoesList() {
                                       link_pdf: notaCompleta.link_pdf,
                                     })
                                   }
-                                  className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition-colors"
+                                  className="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition-colors cursor-pointer"
                                   title="Ver PDF com Carimbo"
                                 >
                                   <Eye size={15} />
@@ -495,7 +902,7 @@ export default function AprovacoesList() {
 
                               <button
                                 onClick={() => abrirRetificacao(a)}
-                                className="p-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors"
+                                className="p-1.5 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
                                 title="Retificar Parecer / Decisão"
                               >
                                 <Pencil size={15} />
@@ -503,7 +910,7 @@ export default function AprovacoesList() {
 
                               <button
                                 onClick={() => estornarAprovacao(a)}
-                                className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 transition-colors"
+                                className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 transition-colors cursor-pointer"
                                 title="Estornar Aprovação (Remover Carimbo)"
                               >
                                 <RotateCcw size={15} />
@@ -517,72 +924,41 @@ export default function AprovacoesList() {
                 </table>
               )}
             </div>
+
+            {/* Rodapé de Paginação do Histórico */}
+            {!carregando && aprovacoesFiltradas.length > 0 && (
+              <div className="flex flex-col sm:flex-row items-center justify-between px-6 py-4 bg-slate-50/80 border-t border-slate-100 gap-4">
+                <p className="text-xs text-hidrotec-4">
+                  Mostrando de <span className="font-bold text-hidrotec-3">{indiceInicioHistorico + 1}</span> até <span className="font-bold text-hidrotec-3">{Math.min(indiceInicioHistorico + itensPorPagina, aprovacoesFiltradas.length)}</span> de <span className="font-bold text-hidrotec-3">{aprovacoesFiltradas.length}</span> registros
+                </p>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaginaAtualHistorico(prev => Math.max(prev - 1, 1))}
+                    disabled={paginaAtualHistorico === 1}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft size={14} /> Anterior
+                  </button>
+
+                  <span className="text-xs font-semibold px-3 py-1 bg-white border border-slate-200 rounded-xl text-hidrotec-3">
+                    Página {paginaAtualHistorico} de {totalPaginasHistorico}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaginaAtualHistorico(prev => Math.min(prev + 1, totalPaginasHistorico))}
+                    disabled={paginaAtualHistorico === totalPaginasHistorico}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    Próxima <ChevronRight size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </>
-      )}
-
-      {/* =================================================================== */}
-      {/* ABA 2: FILA RÁPIDA DE ASSINATURA                                    */}
-      {/* =================================================================== */}
-      {abaAtiva === 'fila' && (
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-          {notasPendentes.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-64 text-hidrotec-4">
-              <CheckCircle className="w-12 h-12 mb-3 text-emerald-400" strokeWidth={1.5} />
-              <p className="font-medium text-slate-700">Tudo em dia!</p>
-              <p className="text-sm">Não há notas fiscais aguardando assinatura no momento.</p>
-            </div>
-          ) : (
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-hidrotec-4 bg-slate-50/60">
-                  <th className="px-4 py-3 font-semibold">NF</th>
-                  <th className="px-4 py-3 font-semibold">Fornecedor</th>
-                  <th className="px-4 py-3 font-semibold">Obra</th>
-                  <th className="px-4 py-3 font-semibold">Valor</th>
-                  <th className="px-4 py-3 font-semibold text-center">Anexo PDF</th>
-                  <th className="px-4 py-3 font-semibold text-right">Ação</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {notasPendentes.map((n) => (
-                  <tr key={n.id} className="hover:bg-slate-50/60">
-                    <td className="px-4 py-3 font-bold text-hidrotec-3">{n.numero_nf}</td>
-                    <td className="px-4 py-3 text-slate-600">{nomeFornecedor(n.fornecedor)}</td>
-                    <td className="px-4 py-3 text-slate-700">
-                      {n.obra?.nome_obra || n.obra?.nome || '-'}
-                    </td>
-                    <td className="px-4 py-3 font-bold text-hidrotec-3">
-                      {formatarMoeda(n.valor_total)}
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      {n.tem_anexo ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-emerald-50 text-emerald-700">
-                          <FileText size={12} /> Pronto p/ carimbo
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                          <Paperclip size={12} /> Sem PDF
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => {
-                          setNotaAnalisando(n);
-                          setObservacaoNova('');
-                        }}
-                        className="px-3.5 py-1.5 bg-hidrotec-1 hover:bg-hidrotec-2 text-white rounded-xl text-xs font-bold transition-colors"
-                      >
-                        Analisar & Assinar
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
       )}
 
       {/* =================================================================== */}
@@ -615,7 +991,7 @@ export default function AprovacoesList() {
                 </a>
                 <button
                   onClick={() => setPdfModal(null)}
-                  className="text-slate-400 hover:text-hidrotec-3"
+                  className="text-slate-400 hover:text-hidrotec-3 cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -645,7 +1021,7 @@ export default function AprovacoesList() {
               </h3>
               <button
                 onClick={() => setAprovacaoEditando(null)}
-                className="text-slate-400 hover:text-hidrotec-3"
+                className="text-slate-400 hover:text-hidrotec-3 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -661,7 +1037,7 @@ export default function AprovacoesList() {
                   onChange={(e) =>
                     setFormRetificacao((prev) => ({ ...prev, decisao: Number(e.target.value) }))
                   }
-                  className={inputCls}
+                  className={`${inputCls} cursor-pointer`}
                 >
                   <option value={1}>1 — Aprovado para Pagamento</option>
                   <option value={2}>2 — Reprovado pelo Gestor</option>
@@ -692,14 +1068,14 @@ export default function AprovacoesList() {
                 <button
                   type="button"
                   onClick={() => setAprovacaoEditando(null)}
-                  className="px-4 py-2 text-sm font-medium rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                  className="px-4 py-2 text-sm font-medium rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={salvandoRetificacao}
-                  className="px-5 py-2 text-sm font-bold rounded-xl bg-hidrotec-1 hover:bg-hidrotec-2 text-white flex items-center gap-2 disabled:opacity-60"
+                  className="px-5 py-2 text-sm font-bold rounded-xl bg-hidrotec-1 hover:bg-hidrotec-2 text-white flex items-center gap-2 disabled:opacity-60 cursor-pointer"
                 >
                   {salvandoRetificacao ? (
                     <Loader2 size={16} className="animate-spin" />
@@ -732,7 +1108,7 @@ export default function AprovacoesList() {
               </div>
               <button
                 onClick={() => setNotaAnalisando(null)}
-                className="text-slate-400 hover:text-hidrotec-3"
+                className="text-slate-400 hover:text-hidrotec-3 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -770,7 +1146,7 @@ export default function AprovacoesList() {
                     type="button"
                     disabled={processandoFila}
                     onClick={() => processarParecerFila(2)}
-                    className="flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    className="flex-1 bg-red-600 hover:bg-red-700 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
                   >
                     <XCircle className="w-4 h-4" /> Reprovar
                   </button>
@@ -778,7 +1154,7 @@ export default function AprovacoesList() {
                     type="button"
                     disabled={processandoFila}
                     onClick={() => processarParecerFila(1)}
-                    className="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60"
+                    className="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
                   >
                     {processandoFila ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
