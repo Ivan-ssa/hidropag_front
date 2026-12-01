@@ -1,3 +1,5 @@
+// src/App.jsx
+import { useState } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate, Outlet } from "react-router-dom";
 import { Droplets } from "lucide-react";
 import { jwtDecode } from "jwt-decode";
@@ -28,8 +30,9 @@ import AprovacoesCadastro from "./components/AprovacoesCadastro";
 import Configuracoes from './components/Configuracoes';
 import Fornecedores from './components/Fornecedores'; 
 import Clientes from './components/Clientes';
-import Relatorio from './components/Relatorio'; // <-- 1. IMPORT DO RELATÓRIO ADICIONADO
+import Relatorio from './components/Relatorio';
 import ValidarAssinatura from './components/ValidarAssinatura';
+
 // Interceptor global: se o token vencer durante o uso e a API retornar 401, desloga na hora
 axios.interceptors.response.use(
   (response) => response,
@@ -85,7 +88,6 @@ function tokenEstaValido() {
     const agoraEmSegundos = Math.floor(Date.now() / 1000);
 
     if (decoded.exp && decoded.exp < agoraEmSegundos) {
-      // Token venceu: limpa tudo
       localStorage.removeItem("tokenHidropag");
       sessionStorage.removeItem("tokenHidropag");
       localStorage.removeItem("usuarioId");
@@ -102,15 +104,28 @@ function tokenEstaValido() {
 }
 
 function RequireAuth() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    return localStorage.getItem("hidropag_sidebar_recolhida") === "true";
+  });
+
+  const toggleSidebar = (value) => {
+    setSidebarCollapsed((prev) => {
+      const novoEstado = typeof value === 'function' ? value(prev) : !prev;
+      localStorage.setItem("hidropag_sidebar_recolhida", novoEstado);
+      return novoEstado;
+    });
+  };
+
   if (!tokenEstaValido()) {
     return <Navigate to="/login" replace />;
   }
 
   return (
     <div className="flex min-h-screen bg-surface">
-      <Sidebar />
+      {/* Passando `collapsed` e `setCollapsed` perfeitamente alinhados com o componente Sidebar */}
+      <Sidebar collapsed={sidebarCollapsed} setCollapsed={toggleSidebar} />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 transition-all duration-300">
         <Header />
 
         <main className="flex-1 p-8">
@@ -138,7 +153,6 @@ function App() {
 
           <Route path="/obras" element={<PrivateRoute allowedRoles={['root','gestor','lancador','leitor']}><ObrasList /></PrivateRoute>} />
           <Route path="/obras/nova" element={<PrivateRoute allowedRoles={['root','gestor','lancador']}><ObrasCadastro /></PrivateRoute>} />
-          {/* 2. ROTA DE EDIÇÃO DE OBRAS ADICIONADA */}
           <Route path="/obras/editar/:id" element={<PrivateRoute allowedRoles={['root','gestor','lancador']}><ObrasCadastro /></PrivateRoute>} />
 
           <Route path="/notas" element={<PrivateRoute allowedRoles={['root','gestor','lancador','leitor']}><NotasList /></PrivateRoute>} />
@@ -151,14 +165,12 @@ function App() {
           
           <Route path="/fornecedores" element={<PrivateRoute allowedRoles={['root','gestor','lancador','leitor']}><Fornecedores /></PrivateRoute>} />
           
-          {/* 3. ROTA DE RELATÓRIOS PROTEGIDA */}
           <Route path="/relatorios" element={<PrivateRoute allowedRoles={['root','gestor','lancador','leitor']}><Relatorio /></PrivateRoute>} />
           
           <Route path="/clientes" element={<PrivateRoute allowedRoles={['root','gestor','lancador','leitor']}><Clientes /></PrivateRoute>} />
           <Route path="/validar" element={<ValidarAssinatura/>} />
         </Route>
 
-        {/* Qualquer rota inválida redireciona para / (que passa pelo RequireAuth e joga p/ /login se deslogado) */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Router>
